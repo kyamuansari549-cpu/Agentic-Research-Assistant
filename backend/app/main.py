@@ -53,7 +53,15 @@ from app.tools.summarizer import summarize
 
 db.init_db()
 
-app = FastAPI(title="Agentic Research Assistant")
+# Interactive API docs expose the full endpoint map to anyone, so they are
+# off by default. Set ENABLE_API_DOCS=true locally when you need them.
+_docs_enabled = os.getenv("ENABLE_API_DOCS", "").lower() == "true"
+app = FastAPI(
+    title="Agentic Research Assistant",
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
+)
 
 # Required by Authlib to store the OAuth `state` between the /auth/login
 # redirect and Google calling back to /auth/callback.
@@ -84,6 +92,8 @@ async def _security_headers(request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     return response
 
 
