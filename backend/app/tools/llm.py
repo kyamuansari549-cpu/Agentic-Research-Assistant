@@ -147,7 +147,12 @@ def _call_gemini_once(system_prompt: str, user_prompt: str, temperature: float, 
 
 
 def _fallback_ready() -> bool:
-    return bool(settings.llm_fallback_enabled and settings.google_api_key)
+    # Gemini is a primary provider when Groq is absent, even if fallback
+    # routing is disabled.
+    return bool(
+        settings.google_api_key
+        and (settings.llm_fallback_enabled or _groq_client is None)
+    )
 
 
 def _prototype_research(system_prompt, user_prompt, temperature, task):

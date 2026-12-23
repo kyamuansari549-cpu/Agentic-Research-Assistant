@@ -118,9 +118,12 @@ Use supplied passages only. Do not rewrite unlisted lines."""
             try:
                 line_number = int(edit.get("line", edit.get("claim_id", "") or -1))
             except (TypeError, ValueError):
-                # Claim IDs map to claim order; line numbers remain primary.
                 claim_id = str(edit.get("claim_id") or "")
-                line_number = int(claim_id[1:]) if claim_id[1:].isdigit() else -1
+                claim_lines = {
+                    claim["claim_id"]: claim["line"]
+                    for claim in extract_claims(original)
+                }
+                line_number = claim_lines.get(claim_id, -1)
             if line_number not in allowed:
                 rejected.append(f"Line {line_number} was not requested.")
                 continue
