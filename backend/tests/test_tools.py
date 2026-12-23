@@ -84,8 +84,11 @@ def test_web_fallback_without_real_network(monkeypatch):
 
     search = Mock(return_value=[sample])
     monkeypatch.setattr(SearchClient, "text", search)
-    assert web_search.web_search("example") == [sample]
-    assert search.call_args.kwargs["backend"] == "duckduckgo,wikipedia"
+    result = web_search.web_search("example")
+    assert result[0]["href"] == sample["href"]
+    assert result[0]["provider"] == "duckduckgo"
+    assert result[0]["query"] == "example"
+    assert search.call_args.kwargs["backend"] == "duckduckgo"
 
 
 def test_tavily_results_are_normalized(monkeypatch):

@@ -66,7 +66,7 @@ def test_provider_retry_after_and_http_status(monkeypatch, clock):
     monkeypatch.setattr(llm.httpx, "post", Mock(return_value=httpx.Response(503)))
     assert llm.call_llm("test", "test") == "ok"
     assert now[0] == 9
-    assert usage.current.get().attempts[1]["result"] == "HTTP 503"
+    assert usage.current.get().attempts[1]["result"] == "HTTP 503 (server)"
 
 
 def test_long_retry_after_never_retries_early(monkeypatch, clock):
@@ -86,7 +86,7 @@ def test_helper_routing(task, clock, monkeypatch):
     monkeypatch.setattr(llm, "_call_gemini_once", helper)
     monkeypatch.setattr(llm, "_call_groq_once", Mock(return_value="primary"))
     assert llm.call_llm("a", "b", task=task) == "helper"
-    assert helper.call_args.args[-1] == llm.settings.gemini_helper_model
+    assert helper.call_args.args[3] == llm.settings.gemini_helper_model
     for main in ["writer", "critic"]:
         assert llm.call_llm("a", "b", task=main) == "primary"
 
@@ -144,7 +144,7 @@ def test_nvidia_prototype_routes_research_only(monkeypatch, clock):
     assert not payload["chat_template_kwargs"]["enable_thinking"]
     tracker = usage.current.get()
     assert tracker.summary()["tokens"] == 90
-    assert tracker.summary()["calls"] == 6
+    assert tracker.summary()["calls"] == 7  # 6 NVIDIA + 1 default Groq attempt
     assert "test-secret" not in str(tracker.attempts)
 
 

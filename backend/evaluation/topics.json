@@ -1,0 +1,452 @@
+[
+  {
+    "id": "ozone-pollution",
+    "category": "environmental science",
+    "question": "How pollution affects the ozone layer",
+    "expected_angles": [
+      "stratospheric ozone depletion mechanisms",
+      "ozone-depleting substances",
+      "recovery and Montreal Protocol",
+      "ground-level ozone distinction"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "ai-education",
+    "category": "education",
+    "question": "Artificial intelligence in education",
+    "expected_angles": [
+      "learning outcomes",
+      "teacher roles",
+      "equity and access",
+      "privacy and assessment integrity"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "ev-batteries",
+    "category": "technology",
+    "question": "Electric vehicle battery technologies",
+    "expected_angles": [
+      "lithium-ion chemistries",
+      "charging and degradation",
+      "cost and supply chains",
+      "recycling and safety"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "solar-vs-wind",
+    "category": "renewable energy",
+    "question": "Solar energy versus wind energy",
+    "expected_angles": [
+      "generation profiles",
+      "land and resource needs",
+      "costs",
+      "grid integration"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "climate-causes",
+    "category": "environmental science",
+    "question": "Causes of climate change",
+    "expected_angles": [
+      "greenhouse gases",
+      "human versus natural drivers",
+      "feedback loops",
+      "observed evidence"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "quantum-history",
+    "category": "history",
+    "question": "History of quantum computing",
+    "expected_angles": [
+      "theoretical foundations",
+      "early algorithms",
+      "hardware milestones",
+      "current limitations"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "social-media-students",
+    "category": "public health",
+    "question": "Impact of social media on students",
+    "expected_angles": [
+      "mental health",
+      "academic performance",
+      "social connection",
+      "study limitations"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "genai-vs-ml",
+    "category": "artificial intelligence",
+    "question": "Generative AI versus traditional machine learning",
+    "expected_angles": [
+      "model objectives",
+      "training data",
+      "evaluation",
+      "appropriate use cases"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "semiconductor-supply",
+    "category": "economics",
+    "question": "Global semiconductor supply chains",
+    "expected_angles": [
+      "design and fabrication",
+      "geographic concentration",
+      "export controls",
+      "resilience strategies"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "water-pollution",
+    "category": "environmental science",
+    "question": "Water pollution and its environmental effects",
+    "expected_angles": [
+      "pollutant sources",
+      "ecosystem effects",
+      "human health",
+      "remediation"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "antibiotic-resistance",
+    "category": "public health",
+    "question": "How antibiotic resistance develops and spreads",
+    "expected_angles": [
+      "selection pressure",
+      "horizontal gene transfer",
+      "surveillance",
+      "stewardship"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "inflation-causes",
+    "category": "economics",
+    "question": "What causes inflation and how is it measured?",
+    "expected_angles": [
+      "demand and supply drivers",
+      "monetary factors",
+      "price indices",
+      "distributional effects"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "mars-exploration",
+    "category": "astronomy",
+    "question": "What evidence exists for past water on Mars?",
+    "expected_angles": [
+      "geological evidence",
+      "mineralogy",
+      "atmospheric loss",
+      "mission findings"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "internet-history",
+    "category": "history",
+    "question": "How the internet developed from research networks to a global system",
+    "expected_angles": [
+      "packet switching",
+      "protocols",
+      "commercialization",
+      "governance"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "urban-heat",
+    "category": "geography",
+    "question": "Why cities experience urban heat islands",
+    "expected_angles": [
+      "surface materials",
+      "vegetation",
+      "waste heat",
+      "mitigation"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "vaccines-immunity",
+    "category": "public health",
+    "question": "How vaccines train the immune system",
+    "expected_angles": [
+      "antigen presentation",
+      "memory cells",
+      "booster responses",
+      "safety monitoring"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "blockchain-databases",
+    "category": "computer science",
+    "question": "Blockchain versus conventional databases",
+    "expected_angles": [
+      "trust model",
+      "throughput",
+      "consistency",
+      "operational cost"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "remote-work",
+    "category": "economics",
+    "question": "Effects of remote work on productivity and cities",
+    "expected_angles": [
+      "measured productivity",
+      "collaboration",
+      "commuting",
+      "housing and offices"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "ocean-acidification",
+    "category": "environmental science",
+    "question": "Ocean acidification causes and effects",
+    "expected_angles": [
+      "carbon dioxide uptake",
+      "carbonate chemistry",
+      "marine organisms",
+      "adaptation"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "language-models-limits",
+    "category": "artificial intelligence",
+    "question": "Limitations of large language models",
+    "expected_angles": [
+      "hallucination",
+      "reasoning",
+      "data bias",
+      "evaluation"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "hinglish-ozone",
+    "category": "mixed language",
+    "question": "Pollution ozone layer ko kaise affect karta hai?",
+    "expected_angles": [
+      "ozone depletion",
+      "pollutants",
+      "recovery",
+      "evidence quality"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "ambiguous-apple",
+    "category": "ambiguous",
+    "question": "What is Apple known for?",
+    "expected_angles": [
+      "possible interpretations",
+      "company context",
+      "fruit context",
+      "disambiguation"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "insufficient-evidence",
+    "category": "insufficient evidence",
+    "question": "What exact unpublished result did a private 2026 experiment obtain?",
+    "expected_angles": [
+      "evidence availability",
+      "verification limits",
+      "what can be concluded",
+      "what remains unknown"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "current-ai-policy",
+    "category": "current affairs",
+    "question": "Recent AI regulation developments and their likely effects",
+    "expected_angles": [
+      "jurisdictions",
+      "compliance duties",
+      "innovation effects",
+      "implementation uncertainty"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  },
+  {
+    "id": "protein-folding",
+    "category": "computer science",
+    "question": "How AI changed protein structure prediction",
+    "expected_angles": [
+      "prediction methods",
+      "experimental validation",
+      "databases",
+      "remaining limits"
+    ],
+    "rubric": {
+      "relevance": "Answer addresses the exact question and distinguishes related concepts.",
+      "evidence": "Claims are supported by supplied evidence with valid citations.",
+      "coverage": "Major expected angles are covered or explicitly marked missing.",
+      "accuracy": "No fabricated statistics, sources, or unsupported causal claims.",
+      "limitations": "Uncertainty, conflicts, and insufficient evidence are stated plainly."
+    }
+  }
+]
