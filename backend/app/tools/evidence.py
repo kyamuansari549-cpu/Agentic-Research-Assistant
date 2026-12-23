@@ -1,106 +1,695 @@
-"""Keep source IDs stable during a run. Model text never supplies a destination URL."""
+"""Evidence registry, relevance selection, and deterministic draft checks.
 
+Source IDs are assigned by the application. Model text never supplies a
+destination URL. Retrieval candidates must pass a deterministic relevance
+gate before they can be shown to the writer as evidence.
+"""
+
+import ipaddress
 import re
-from urllib.parse import urlsplit
+import unicodedata
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-CITATION = re.compile(r"\[S(\d+)\]")
-LINK = re.compile(r"!?\[([^\]]*)\]\([^)\n]*\)|(?:https?://|www\.)[^\s<>]+", re.IGNORECASE)
-NUMBER = re.compile(r"(?<![\w.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?%?(?![\w%])")
+CITATION = re.compile(r"\[S(\d+)\]", re.IGNORECASE)
+CITATION_GROUP = re.compile(r"\[\s*S(\d+)(?:\s*[,;]\s*S(\d+))*\s*\]", re.IGNORECASE)
+LINK = re.compile(r"!?\[([^]]*)\]\([^)\n]*\)|(?:https?://|www\.)[^\s<>]+", re.IGNORECASE)
+
+STOPWORDS = {
+    "a", "about", "above", "after", "again", "against", "all", "also", "am",
+    "an", "and", "any", "are", "as", "at", "be", "because", "been", "before",
+    "being", "below", "between", "both", "but", "by", "can", "could", "did",
+    "do", "does", "doing", "down", "during", "each", "few", "for", "from",
+    "further", "had", "has", "have", "having", "he", "her", "here", "hers",
+    "him", "his", "how", "i", "if", "in", "into", "is", "it", "its", "just",
+    "me", "more", "most", "my", "no", "nor", "not", "now", "of", "off", "on",
+    "once", "only", "or", "other", "our", "out", "over", "own", "same", "she",
+    "should", "so", "some", "such", "than", "that", "the", "their", "them",
+    "then", "there", "these", "they", "this", "those", "through", "to", "too",
+    "under", "until", "up", "very", "was", "we", "were", "what", "when",
+    "where", "which", "while", "who", "whom", "why", "will", "with", "would",
+    "you", "your", "research", "information", "search", "introduction",
+    "conclusion", "sources", "source", "definition", "explain", "describe",
+    "tell", "give", "please", "kya", "kaise", "kyon", "kyu", "hai", "hain",
+    "ka", "ki", "ke", "ko", "me", "mein", "par", "se", "aur", "batao",
+    "samjhao", "effect", "effects", "affect", "affecting", "impact",
+}
+SHORT_TERMS = {"ai", "ev", "ml", "o3", "co2", "n2o", "ch4", "uv", "ph"}
+TRACKING_PARAMS = {
+    "fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid", "igshid",
+    "ref", "ref_src", "source", "campaign",
+}
+AUTHORITY_DOMAINS = {
+    "nasa.gov", "noaa.gov", "epa.gov", "who.int", "nih.gov", "cdc.gov",
+    "unep.org", "wmo.int", "worldbank.org", "imf.org", "oecd.org",
+    "nature.com", "science.org", "pubmed.ncbi.nlm.nih.gov",
+    "semanticscholar.org", "openalex.org", "arxiv.org", "crossref.org",
+}
+DICTIONARY_MARKERS = (
+    "dictionary", "grammar", "thesaurus", "vocabulary", "english-grammar",
+    "word meaning", "meaning of", "in a sentence", "pronunciation",
+)
+
+
+def _fold(text: str) -> str:
+    text = unicodedata.normalize("NFKD", str(text or ""))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return text.casefold()
+
+
+def tokenize(text: str) -> list[str]:
+    folded = _fold(text).replace("₃", "3").replace("₂", "2").replace("₄", "4")
+    tokens = re.findall(r"[a-z0-9]+(?:[-'][a-z0-9]+)*|[\u0900-\u097f]+", folded)
+    result = []
+    for token in tokens:
+        token = token.strip("-'")
+        if not token or token in STOPWORDS:
+            continue
+        if len(token) < 3 and token not in SHORT_TERMS and not token.isdigit():
+            continue
+        # Light stemming so panels/panel and comparing/compare match.
+        if len(token) > 5 and token.endswith("ies"):
+            token = token[:-3] + "y"
+        elif len(token) > 6 and token.endswith("ing"):
+            token = token[:-3]
+        elif len(token) > 5 and token.endswith("ed"):
+            token = token[:-2]
+        elif len(token) > 4 and token.endswith("es"):
+            token = token[:-2]
+        elif len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+            token = token[:-1]
+        if len(token) > 4 and token.endswith("e"):
+            token = token[:-1]
+        result.append(token)
+    return result
+
+
+def content_terms(text: str) -> set[str]:
+    return set(tokenize(text))
 
 
 def public_link(url: str) -> bool:
     try:
-        parts = urlsplit(url)
-        return bool(
-            parts.scheme in ("http", "https")
-            and parts.hostname
-            and not parts.username
-            and not re.search(r"[\s<>()\\]", url)
-        )
+        parts = urlsplit(str(url or "").strip())
+        host = (parts.hostname or "").casefold()
+        if (
+            parts.scheme not in ("http", "https")
+            or not host
+            or parts.username
+            or parts.password
+            or re.search(r"[\s<>()\\]", str(url))
+            or host == "localhost"
+            or host.endswith((".local", ".internal", ".lan"))
+        ):
+            return False
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            return "." in host
+        return address.is_global
     except ValueError:
         return False
 
 
-def collect(records):
-    seen, passages, sources = set(), set(), []
-    for record in records:
-        url = (record.get("url") or record.get("href") or "").strip()
-        text = (record.get("abstract") or record.get("body") or "").strip()
-        if not text or not public_link(url) or url in seen:
+def canonical_url(url: str) -> str:
+    parts = urlsplit(str(url or "").strip())
+    host = (parts.hostname or "").casefold().removeprefix("www.")
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if port and not (
+        (parts.scheme == "http" and port == 80)
+        or (parts.scheme == "https" and port == 443)
+    ):
+        host = f"{host}:{port}"
+    path = re.sub(r"/{2,}", "/", parts.path or "/")
+    if path != "/":
+        path = path.rstrip("/")
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if not key.casefold().startswith("utm_")
+        and key.casefold() not in TRACKING_PARAMS
+    ]
+    return urlunsplit(("https", host, path, urlencode(sorted(query)), ""))
+
+
+def _domain(url: str) -> str:
+    return (urlsplit(url).hostname or "").casefold().removeprefix("www.")
+
+
+def _authority(domain: str, record: dict) -> float:
+    if domain in AUTHORITY_DOMAINS or any(
+        domain.endswith("." + item) for item in AUTHORITY_DOMAINS
+    ):
+        return 1.0
+    if domain.endswith((".gov", ".mil", ".edu", ".ac.in", ".gov.in", ".nic.in")):
+        return 0.9
+    if domain.endswith(".org"):
+        return 0.55
+    if record.get("doi") or record.get("arxiv_id") or record.get("venue"):
+        return 0.75
+    return 0.35
+
+
+def _record_text(record: dict) -> tuple[str, str, str]:
+    title = str(record.get("title") or "").strip()
+    passage = str(
+        record.get("abstract") or record.get("body") or record.get("passage") or ""
+    ).strip()
+    url = str(record.get("url") or record.get("href") or "").strip()
+    return title, passage, url
+
+
+def score_record(record: dict, query: str, angles=(), entities=()) -> dict:
+    """Explainable heuristic ranking. Scores are not probabilities."""
+    title, passage, url = _record_text(record)
+    domain = _domain(url)
+    query_terms = content_terms(query)
+    angle_terms = set()
+    for angle in angles or ():
+        angle_terms.update(content_terms(angle))
+    entity_terms = set()
+    for entity in entities or ():
+        entity_terms.update(content_terms(entity))
+    wanted = query_terms | angle_terms | entity_terms
+    title_terms = content_terms(title)
+    all_terms = title_terms | content_terms(passage)
+
+    def coverage(terms):
+        return len(terms & all_terms) / len(terms) if terms else 0.0
+
+    query_cov = coverage(query_terms)
+    angle_cov = coverage(angle_terms)
+    entity_cov = coverage(entity_terms)
+    title_cov = coverage(wanted)
+    folded_query = " ".join(tokenize(query))
+    phrase = float(
+        bool(
+            folded_query
+            and len(folded_query.split()) >= 2
+            and folded_query in _fold(f"{title} {passage}")
+        )
+    )
+    try:
+        provider_signal = (
+            max(0.0, min(1.0, float(record.get("provider_score"))))
+            if record.get("provider_score") is not None
+            else 0.0
+        )
+    except (TypeError, ValueError):
+        provider_signal = 0.0
+    rank = record.get("provider_rank")
+    if isinstance(rank, int) and rank >= 0:
+        provider_signal = max(provider_signal, 1.0 / (rank + 2))
+    authority = _authority(domain, record)
+    score = (
+        0.42 * query_cov
+        + 0.18 * angle_cov
+        + 0.14 * entity_cov
+        + 0.12 * title_cov
+        + 0.06 * phrase
+        + 0.04 * provider_signal
+        + 0.04 * authority
+    )
+    definition_intent = bool(
+        re.search(r"\b(what is|what are|define|meaning of)\b", query, re.IGNORECASE)
+    )
+    dictionary_like = any(
+        marker in _fold(f"{title} {domain} {url}") for marker in DICTIONARY_MARKERS
+    )
+    if dictionary_like and not definition_intent:
+        score -= 0.45
+    return {
+        "score": round(max(0.0, min(1.0, score)), 4),
+        "query_coverage": round(query_cov, 4),
+        "angle_coverage": round(angle_cov, 4),
+        "entity_coverage": round(entity_cov, 4),
+        "authority": authority,
+        "matched_terms": sorted(wanted & all_terms),
+        "dictionary_like": dictionary_like,
+    }
+
+
+def _is_relevant(scored: dict, query: str, entities=()) -> bool:
+    terms = content_terms(query)
+    if not terms:
+        return False
+    matched = set(scored["matched_terms"])
+    if not matched:
+        return False
+    if scored["dictionary_like"] and not re.search(
+        r"\b(what is|what are|define|meaning of)\b", query, re.IGNORECASE
+    ):
+        if scored["query_coverage"] < 0.75:
+            return False
+    if (
+        len(terms) >= 3
+        and len(matched & terms) < 2
+        and not entities
+        and scored["angle_coverage"] < 0.5
+        and scored["score"] < 0.25
+    ):
+        return False
+    return scored["score"] >= 0.16
+
+
+def _shingles(text: str, size: int = 5) -> set[tuple[str, ...]]:
+    words = tokenize(text)
+    if len(words) < size:
+        return {tuple(words)} if words else set()
+    return {tuple(words[i : i + size]) for i in range(len(words) - size + 1)}
+
+
+def _near_duplicate(left: str, right: str) -> bool:
+    a, b = _shingles(left), _shingles(right)
+    return bool(a and b and len(a & b) / len(a | b) >= 0.72)
+
+
+def select_evidence(records, query=None, angles=(), entities=(), limit=24):
+    """Deduplicate, relevance-filter, rank, and assign stable source IDs."""
+    candidates = []
+    metrics = {
+        "retrieved": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "duplicates_removed": 0,
+        "rejected_irrelevant": 0,
+    }
+    seen_urls, seen_titles, seen_ids = set(), set(), set()
+    accepted_texts: list[str] = []
+    for record in records or []:
+        if not isinstance(record, dict):
+            metrics["rejected"] += 1
             continue
-        # Collapse verbatim syndicated snippets, but keep short ambiguous matches.
-        fingerprint = " ".join(text[:1000].split())
-        if len(fingerprint) >= 120 and fingerprint in passages:
+        metrics["retrieved"] += 1
+        title, passage, url = _record_text(record)
+        if not passage or not public_link(url):
+            metrics["rejected"] += 1
             continue
-        passages.add(fingerprint)
-        seen.add(url)
-        pdf = record.get("pdf_url") or ""
-        sources.append(
-            {
-                "id": f"S{len(sources) + 1}",
-                "url": url,
-                "title": (record.get("title") or url)[:220],
-                "passage": text[:1000],
-                "pdf_url": pdf if public_link(pdf) else "",
-                "year": record.get("year"),
-                "authors": record.get("authors", [])[:6],
+        canon = canonical_url(url)
+        title_key = " ".join(tokenize(title))
+        doi = re.sub(
+            r"^https?://(?:dx\.)?doi\.org/",
+            "",
+            str(record.get("doi") or "").casefold().strip(),
+        )
+        identity = doi or str(record.get("arxiv_id") or "").casefold().strip()
+        if (
+            canon in seen_urls
+            or (title_key and title_key in seen_titles)
+            or (identity and identity in seen_ids)
+            or any(_near_duplicate(passage, old) for old in accepted_texts)
+        ):
+            metrics["duplicates_removed"] += 1
+            continue
+        scored = (
+            score_record(record, query, angles, entities)
+            if query
+            else {
+                "score": 0.0,
+                "authority": _authority(_domain(url), record),
+                "matched_terms": [],
+                "dictionary_like": False,
             }
         )
-        if len(sources) == 24:
-            break
-    return sources
+        if query and not _is_relevant(scored, query, entities):
+            metrics["rejected"] += 1
+            metrics["rejected_irrelevant"] += 1
+            continue
+        seen_urls.add(canon)
+        if title_key:
+            seen_titles.add(title_key)
+        if identity:
+            seen_ids.add(identity)
+        accepted_texts.append(passage)
+        pdf = record.get("pdf_url") or ""
+        candidates.append(
+            {
+                "url": url,
+                "canonical_url": canon,
+                "title": (title or url)[:220],
+                "passage": passage[:1800],
+                "pdf_url": pdf if public_link(pdf) else "",
+                "year": record.get("year"),
+                "authors": list(record.get("authors") or [])[:6],
+                "domain": _domain(url),
+                "provider": record.get("provider") or "",
+                "query": record.get("query") or "",
+                "angle_id": record.get("angle_id") or "",
+                "source_type": record.get("source_type")
+                or ("paper" if identity or record.get("venue") else "web"),
+                "published_date": record.get("published_date") or "",
+                "doi": doi,
+                "venue": record.get("venue") or "",
+                "relevance_score": scored["score"],
+                "authority_score": scored["authority"],
+            }
+        )
+
+    if query:
+        candidates.sort(key=lambda source: source["relevance_score"], reverse=True)
+        selected, domain_counts = [], {}
+        for candidate in candidates:
+            domain = candidate["domain"]
+            if domain_counts.get(domain, 0) >= 3 and len(candidates) > limit:
+                continue
+            selected.append(candidate)
+            domain_counts[domain] = domain_counts.get(domain, 0) + 1
+            if len(selected) >= limit:
+                break
+        if len(selected) < min(limit, len(candidates)):
+            for candidate in candidates:
+                if candidate not in selected:
+                    selected.append(candidate)
+                if len(selected) >= limit:
+                    break
+    else:
+        selected = candidates[:limit]
+
+    evidence = []
+    for index, source in enumerate(selected, 1):
+        evidence.append({**source, "id": f"S{index}"})
+    metrics["accepted"] = len(evidence)
+    metrics["domains"] = len({source["domain"] for source in evidence})
+    return evidence, metrics
+
+
+def collect(records, query=None, angles=(), entities=(), limit=24):
+    evidence, _ = select_evidence(records, query, angles, entities, limit)
+    return evidence
+
+
+def assess_coverage(angles, evidence, query=""):
+    angle_list = [str(angle).strip() for angle in (angles or []) if str(angle).strip()]
+    if not angle_list and query:
+        angle_list = [query]
+    rows = []
+    for index, angle in enumerate(angle_list):
+        terms = content_terms(angle)
+        supporting = []
+        for source in evidence or []:
+            source_terms = content_terms(
+                f"{source.get('title', '')} {source.get('passage', '')}"
+            )
+            overlap = len(terms & source_terms)
+            if terms and (overlap >= min(2, len(terms)) or overlap / len(terms) >= 0.5):
+                supporting.append(source["id"])
+        coverage = (
+            "sufficient" if len(supporting) >= 2 else "partial" if supporting else "missing"
+        )
+        rows.append(
+            {
+                "angle_id": f"a{index + 1}",
+                "question": angle,
+                "supporting_source_ids": supporting,
+                "coverage": coverage,
+                "conflicts": [],
+                "missing_information": [] if supporting else [angle],
+            }
+        )
+    if rows and all(row["coverage"] == "sufficient" for row in rows):
+        overall = "sufficient"
+    elif any(row["coverage"] in {"sufficient", "partial"} for row in rows):
+        overall = "partial"
+    else:
+        overall = "insufficient"
+    return {
+        "research_angles": rows,
+        "overall_coverage": overall,
+        "requires_more_research": overall != "sufficient",
+        "missing_angles": [
+            row["question"] for row in rows if row["coverage"] == "missing"
+        ],
+    }
+
+
+def _clean_source_text(text: str) -> str:
+    return re.sub(r"\[S\d+\]", "[source]", str(text or ""), flags=re.IGNORECASE)
 
 
 def source_block(sources):
-    return "\n\n".join(
-        f"[{s['id']}] {s['title']} {s['year'] or ''} {', '.join(s['authors'])}\n{s['passage']}"
-        for s in sources
-    )
+    blocks = []
+    for source in sources or []:
+        authors = ", ".join(source.get("authors") or [])
+        meta = " ".join(
+            str(value) for value in (source.get("year") or "", authors) if value
+        )
+        blocks.append(
+            f"[{source['id']}] {_clean_source_text(source.get('title', ''))} {meta}\n"
+            f"{_clean_source_text(source.get('passage', ''))}"
+        )
+    return "\n\n".join(blocks)
+
+
+_MONTHS = {
+    "january": 1, "february": 2, "march": 3, "april": 4, "may": 5,
+    "june": 6, "july": 7, "august": 8, "september": 9, "october": 10,
+    "november": 11, "december": 12, "jan": 1, "feb": 2, "mar": 3,
+    "apr": 4, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "sept": 9,
+    "oct": 10, "nov": 11, "dec": 12,
+}
+_IDENTIFIER = re.compile(
+    r"\b(?:CFC|HCFC|HFC|COVID|SARS-CoV|MERS-CoV|UV|ISO|IEEE|RFC|GPT|"
+    r"Windows|Python|Java|Android|iOS)[-\s]?\d+(?:\.\d+)?\b",
+    re.IGNORECASE,
+)
+_FORMULA = re.compile(
+    r"\b(?:O3|O₃|CO2|CO₂|N2O|N₂O|H2O|H₂O|CH4|CH₄|NO2|NO₂|SO2|SO₂)\b",
+    re.IGNORECASE,
+)
+_NUMBER = re.compile(
+    r"(?<![\w.])[-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+    r"(?:[eE][-+]?\d+)?\s*(?:%|percent|per\s+cent)?(?![\w%])",
+    re.IGNORECASE,
+)
+NUMBER = _NUMBER
+_FRACTION = re.compile(r"(?<![\w.])(\d+)\s*/\s*(\d+)(?![\w.])")
+_ISO_DATE = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
+_WRITTEN_DATE = re.compile(
+    r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(" + "|".join(_MONTHS) + r")\s+(\d{4})\b|"
+    r"\b(" + "|".join(_MONTHS) + r")\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b",
+    re.IGNORECASE,
+)
+
+
+def _decimal_key(value: Decimal) -> str:
+    return format(value.normalize(), "f")
 
 
 def numbers(text):
-    return {n.replace(",", "") for n in NUMBER.findall(text)}
+    """Normalized quantities/dates; chemical/product identifiers excluded."""
+    text = str(text or "").replace("−", "-")
+    found = set()
+    for match in _ISO_DATE.finditer(text):
+        try:
+            found.add(
+                "date:" + date(int(match[1]), int(match[2]), int(match[3])).isoformat()
+            )
+        except ValueError:
+            pass
+    text = _ISO_DATE.sub(" ", text)
+    for match in _WRITTEN_DATE.finditer(text):
+        try:
+            if match[1]:
+                value = date(int(match[3]), _MONTHS[match[2].casefold()], int(match[1]))
+            else:
+                value = date(int(match[6]), _MONTHS[match[4].casefold()], int(match[5]))
+            found.add("date:" + value.isoformat())
+        except (ValueError, KeyError):
+            pass
+    text = _WRITTEN_DATE.sub(" ", text)
+    text = _FORMULA.sub(" ", _IDENTIFIER.sub(" ", text))
+    for match in _FRACTION.finditer(text):
+        try:
+            found.add(_decimal_key(Decimal(match[1]) / Decimal(match[2])))
+        except (InvalidOperation, ZeroDivisionError):
+            pass
+    text = _FRACTION.sub(" ", text)
+    for raw in _NUMBER.findall(text):
+        cleaned = raw.replace(",", "").strip()
+        percent = bool(re.search(r"%|percent|per\s+cent", cleaned, re.IGNORECASE))
+        cleaned = re.sub(r"\s*(?:%|percent|per\s+cent)$", "", cleaned, flags=re.IGNORECASE)
+        try:
+            found.add(_decimal_key(Decimal(cleaned)) + ("%" if percent else ""))
+        except InvalidOperation:
+            continue
+    return found
+
+
+_UNITS = {
+    "km", "kilometre", "kilometres", "kilometer", "kilometers", "mile", "miles",
+    "m", "metre", "metres", "meter", "meters", "cm", "mm", "kg", "g", "mg",
+    "litre", "litres", "liter", "liters", "ml", "second", "seconds", "minute",
+    "minutes", "hour", "hours", "day", "days", "year", "years", "degree",
+    "degrees", "celsius", "fahrenheit", "ppm", "ppb",
+}
+_UNIT_ALIASES = {
+    "kilometres": "km", "kilometre": "km", "kilometers": "km",
+    "kilometer": "km", "miles": "mile", "metres": "m", "metre": "m",
+    "meters": "m", "meter": "m", "litres": "litre", "liters": "litre",
+    "liter": "litre", "seconds": "second", "minutes": "minute",
+    "hours": "hour", "days": "day", "years": "year", "degrees": "degree",
+}
+
+
+def _quantities(text):
+    result = []
+    pattern = re.compile(
+        r"(?<![\w.])([-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?)"
+        r"\s*([a-zA-Z°]+)?"
+    )
+    cleaned = _FORMULA.sub(" ", _IDENTIFIER.sub(" ", str(text or "")))
+    for match in pattern.finditer(cleaned):
+        unit = (match[2] or "").casefold()
+        if unit not in _UNITS:
+            continue
+        try:
+            value = _decimal_key(
+                Decimal(match[1].replace(",", "").replace("−", "-"))
+            )
+        except InvalidOperation:
+            continue
+        result.append((value, _UNIT_ALIASES.get(unit, unit)))
+    return result
+
+
+def normalize_citations(text: str) -> str:
+    def replace(match):
+        ids = re.findall(r"S(\d+)", match.group(0), re.IGNORECASE)
+        return "".join(f"[S{int(number)}]" for number in ids)
+
+    return CITATION_GROUP.sub(replace, str(text or ""))
+
+
+def extract_claims(draft: str):
+    claims = []
+    heading = ""
+    paragraph = []
+
+    def flush():
+        if not paragraph:
+            return
+        text = " ".join(paragraph).strip()
+        paragraph.clear()
+        pieces = re.split(
+            r"(?<=[.!?])\s+(?=[A-Z0-9\"“])|(?<=\])\s+(?=[A-Z0-9\"“])", text
+        )
+        for piece in pieces:
+            piece = piece.strip()
+            if piece:
+                claims.append(
+                    {
+                        "claim_id": f"C{len(claims) + 1}",
+                        "text": piece,
+                        "heading": heading,
+                        "source_ids": [
+                            f"S{int(number)}" for number in CITATION.findall(piece)
+                        ],
+                    }
+                )
+
+    for raw_line in str(draft or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            flush()
+            continue
+        if line.startswith("#"):
+            flush()
+            heading = line.lstrip("#").strip()
+            if heading:
+                claims.append(
+                    {
+                        "claim_id": f"C{len(claims) + 1}",
+                        "text": heading,
+                        "heading": "",
+                        "source_ids": [
+                            f"S{int(number)}" for number in CITATION.findall(heading)
+                        ],
+                        "is_heading": True,
+                    }
+                )
+            continue
+        line = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", line)
+        if re.fullmatch(r"[-|: *]+", line):
+            flush()
+            continue
+        paragraph.append(line)
+        if CITATION.search(line) or line.endswith((".", "!", "?")):
+            flush()
+    flush()
+    return claims
 
 
 def check_draft(draft, evidence):
-    """Reject unregistered citations and require explicit attribution for each claim line."""
-    registry = {s["id"]: s for s in evidence}
+    """Reject unregistered citations and validate claims deterministically."""
+    registry = {source["id"]: source for source in evidence or []}
     problems = []
     if not evidence:
         problems.append("No usable passages were retrieved.")
-    if LINK.search(draft) or re.search(r"(?m)^\s*\[.+?\]:|\]\s*\[([^\]S]+)\]", draft):
+    draft = normalize_citations(draft)
+    if LINK.search(draft) or re.search(r"(?m)^\s*\[.+?\]:|\]\s*\[([^]S]+)\]", draft):
         problems.append("Replace custom links with retrieved source IDs.")
-    draft = LINK.sub(lambda m: m.group(1) or "", draft)
-    # Prevent author-supplied Markdown reference definitions or HTML from creating links.
+    draft = LINK.sub(lambda match: match.group(1) or "", draft)
     draft = re.sub(r"(?m)^\s*\[[^\n]+?\]:.*$", "", draft)
     draft = re.sub(r"<[^>\n]+>", "", draft)
     cited = set()
 
-    def validate(m):
-        key = "S" + m[1]
+    def validate(match):
+        key = f"S{int(match[1])}"
         if key not in registry:
             problems.append(f"Unknown source {key}.")
             return "(source unavailable)"
         cited.add(key)
-        return m[0]
+        return f"[{key}]"
 
     draft = CITATION.sub(validate, draft).strip()
-    claims = 0
-    for line in draft.splitlines():
-        line = re.sub(r"^\d+[.)]\s+", "", line.strip())
-        if not line or line.startswith("#") or re.fullmatch(r"[-|: *]+", line):
+    factual_claims = 0
+    seen_claims = set()
+    for claim in extract_claims(draft):
+        text = CITATION.sub("", claim["text"]).strip()
+        if not re.search(r"\w", text):
             continue
-        ids = ["S" + n for n in CITATION.findall(line)]
-        if not re.search(r"\w", CITATION.sub("", line)):
+        normalized = " ".join(tokenize(text))
+        if normalized and normalized in seen_claims and not claim.get("is_heading"):
+            problems.append(f"Duplicate claim {claim['claim_id']}.")
+        seen_claims.add(normalized)
+        if claim.get("is_heading"):
+            factual_heading = bool(
+                numbers(text)
+                or re.search(
+                    r"\b(caused|causes|increased|decreased|fell|rose|higher|lower|"
+                    r"better|worse|because|due to)\b",
+                    text,
+                    re.IGNORECASE,
+                )
+            )
+            if factual_heading and not claim["source_ids"]:
+                problems.append(
+                    f"Factual heading {claim['claim_id']} needs a source ID."
+                )
             continue
-        claims += 1
+        factual_claims += 1
+        ids = [key for key in claim["source_ids"] if key in registry]
         if not ids:
-            problems.append("Each claim needs an inline source ID.")
+            problems.append(f"Claim {claim['claim_id']} needs an inline source ID.")
             continue
         reference = source_block([registry[key] for key in ids])
-        if numbers(CITATION.sub("", line)) - numbers(reference):
-            problems.append("A number is missing from its cited passages.")
-    if not claims or not cited:
+        if numbers(text) - numbers(reference):
+            problems.append(
+                f"A number in claim {claim['claim_id']} is missing from its cited passages."
+            )
+        reference_quantities = set(_quantities(reference))
+        for value, unit in _quantities(text):
+            if (value, unit) not in reference_quantities and any(
+                ref_value == value for ref_value, _ in reference_quantities
+            ):
+                problems.append(
+                    f"A unit in claim {claim['claim_id']} differs from its cited passages."
+                )
+    if not factual_claims or not cited:
         problems.append("No supported claims could be checked.")
     return (
         draft or "The writer returned no readable claims.",
@@ -110,37 +699,74 @@ def check_draft(draft, evidence):
 
 
 def render_citations(text, evidence):
-    registry = {s["id"]: s["url"] for s in evidence}
-    return CITATION.sub(lambda m: f"[S{m[1]}]({registry['S' + m[1]]})", text)
+    registry = {source["id"]: source["url"] for source in evidence or []}
+
+    def replace(match):
+        key = f"S{int(match[1])}"
+        return f"[{key}]({registry[key]})" if key in registry else "(source unavailable)"
+
+    return CITATION.sub(replace, normalize_citations(text))
 
 
 def relevant_sources(sources, query, *, keep=(), limit=5):
-    """Always preserve explicit references. Fill remaining slots by word overlap."""
-    terms = set(re.findall(r"\w{4,}", query.casefold()))
+    """Preserve explicit references; fill only with relevant sources."""
+    keep = set(keep or ())
+    scored = []
+    for source in sources or []:
+        result = score_record(
+            {
+                "title": source.get("title", ""),
+                "body": source.get("passage", ""),
+                "url": source.get("url", ""),
+            },
+            query,
+        )
+        scored.append((source["id"] in keep, result["score"], source))
+    selected = [source for _, _, source in scored if source["id"] in keep]
+    for is_keep, score, source in sorted(
+        scored, key=lambda item: item[1], reverse=True
+    ):
+        if is_keep or score < 0.08:
+            continue
+        selected.append(source)
+        if len(selected) >= max(limit, len(keep)):
+            break
+    return selected[: max(limit, len(keep))]
 
-    def score(source):
-        words = set(re.findall(r"\w{4,}", (source["title"] + " " + source["passage"]).casefold()))
-        return (source["id"] in keep, len(words & terms))
 
-    return sorted(sources, key=score, reverse=True)[: max(limit, len(keep))]
-
-
-def writer_block(sources, query):
-    """Keep every source ID. Compact long snippets at sentence boundaries for drafting only."""
-    terms = set(re.findall(r"\w{4,}", query.casefold()))
+def writer_block(sources, query, angles=()):
+    """Query-aware evidence package preserving qualifiers and mechanisms."""
+    terms = content_terms(query)
+    for angle in angles or ():
+        terms.update(content_terms(angle))
     blocks = []
-    for s in sources:
-        text = s["passage"]
-        if len(text) > 560:
+    for source in sources or []:
+        text = source.get("passage", "")
+        if len(text) > 900:
             parts = re.split(r"(?<=[.!?])\s+", text)
-            if len(parts) > 1:
+            if len(parts) > 3:
+                def sentence_score(index):
+                    score = len(content_terms(parts[index]) & terms)
+                    if re.search(
+                        r"\b(not|no|never|however|although|limit|uncertain|"
+                        r"conflict|because|mechanism)\b",
+                        parts[index],
+                        re.IGNORECASE,
+                    ):
+                        score += 1
+                    if numbers(parts[index]):
+                        score += 1
+                    return score
 
-                def score(i):
-                    return len(terms.intersection(re.findall(r"\w{4,}", parts[i].casefold())))
-
-                best = max(range(len(parts)), key=score)
-                start = max(0, best - 1)
-                text = " ".join(parts[start : best + 2])
-        title = "" if s["title"].startswith(("http://", "https://")) else s["title"]
-        blocks.append(source_block([{**s, "title": title, "passage": text}]))
+                ranked = sorted(range(len(parts)), key=sentence_score, reverse=True)
+                chosen = set(ranked[:4])
+                best = ranked[0]
+                chosen.update({max(0, best - 1), min(len(parts) - 1, best + 1)})
+                text = " ".join(parts[index] for index in sorted(chosen))
+        title = (
+            ""
+            if str(source.get("title", "")).startswith(("http://", "https://"))
+            else source.get("title", "")
+        )
+        blocks.append(source_block([{**source, "title": title, "passage": text}]))
     return "\n\n".join(blocks)

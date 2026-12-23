@@ -36,6 +36,7 @@ from threading import RLock
 import httpx
 
 from app.config import settings
+from app.tools.evidence import score_record
 
 TIMEOUT_SECONDS = 8  # scholarly APIs answer in 1-3s normally; don't hang on a slow one
 S2_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
@@ -58,7 +59,7 @@ def _cache_get(query: str, max_results: int) -> list[dict] | None:
     with _cache_lock:
         hit = _paper_cache.get((_norm_title(query), max_results))
         if hit and time.monotonic() - hit[0] < PAPER_CACHE_TTL_SECONDS:
-            return hit[1]
+            return [dict(item) for item in hit[1]]
     return None
 
 
@@ -276,71 +277,73 @@ def _unpaywall_pdf(doi: str) -> str | None:
 
 
 RELEVANCE_SYSTEM = (
-    "You are a relevance judge for academic papers. Be INCLUSIVE: when in "
-    "doubt about a paper, keep it. Drop a paper ONLY if it is clearly about "
-    "something unrelated to the query. Reply with only the requested paper "
+    "You are a relevance judge for academic papers. Keep only papers genuinely "
+    "about the query or a core sub-topic. Reject papers matching only a year, "
+    "generic word, or unrelated domain. Reply with only comma-separated paper "
     "numbers or NONE -- no explanations, no other text."
 )
 
 
+def _deterministic_papers(query: str, papers: list[dict], max_keep: int) -> list[dict]:
+    scored = []
+    for rank, paper in enumerate(papers):
+        if not (paper.get("abstract") or "").strip():
+            continue
+        result = score_record(
+            {
+                "title": paper.get("title", ""),
+                "body": paper.get("abstract", ""),
+                "url": paper.get("url") or "https://arxiv.org/abs/unknown",
+                "doi": paper.get("doi"),
+                "venue": paper.get("venue"),
+                "provider_rank": rank,
+            },
+            query,
+        )
+        if result["score"] >= 0.14 and result["matched_terms"]:
+            scored.append((result["score"], bool(paper.get("pdf_url")), paper))
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [paper for _, _, paper in scored[:max_keep]]
+
+
 def filter_relevant_papers(query: str, papers: list[dict], max_keep: int = 6) -> list[dict]:
-    """LLM relevance gate.
-
-    Scholarly APIs (especially the OpenAlex/arXiv fallbacks) rank loosely:
-    a paper can match on a stray keyword like a year in its title while
-    being about something entirely different. This asks the LLM to keep
-    only papers genuinely about the query. Any failure -> keep the
-    original order (never silently drop everything).
-    """
-    if not papers:
-        return papers
+    """Deterministic gate first; LLM may narrow, never fail open."""
+    candidates = _deterministic_papers(query, papers or [], max(max_keep * 2, max_keep))
+    if not candidates:
+        return []
     try:
-        from app.tools.llm import call_llm  # lazy: avoids import cycles
+        from app.tools.llm import call_llm
     except Exception:  # noqa: BLE001
-        return papers[:max_keep]
-
+        return candidates[:max_keep]
     listing = "\n".join(
-        f"[{i + 1}] {p.get('title', '')} -- {(p.get('abstract') or '')[:280]}"
-        for i, p in enumerate(papers)
+        f"[{i + 1}] {p.get('title', '')} -- {(p.get('abstract') or '')[:500]}"
+        for i, p in enumerate(candidates)
     )
     try:
         resp = call_llm(
             RELEVANCE_SYSTEM,
             f"Research query: {query}\n\nCandidate papers:\n{listing}\n\n"
-            "Which of these papers would be useful background for someone "
-            "researching the query? A paper is RELEVANT if it is about the "
-            "query's subject matter OR a core sub-topic of it. "
-            'Example: for "ev vehicle trends in 2026", papers on EV batteries, '
-            "EV charging infrastructure, or the EV market ARE relevant. "
-            'For "AI trends in 2026", "The State of World Fisheries and '
-            'Aquaculture 2026" is NOT relevant -- it is about fish, not AI; '
-            "only the year matches. "
-            "Reply with ONLY the relevant paper numbers, comma-separated "
+            "Reply with ONLY relevant paper numbers, comma-separated "
             f"(e.g. '1,3,5'), at most {max_keep}. If none are relevant, reply 'NONE'.",
-            temperature=0.0, task="papers",
+            temperature=0.0,
+            task="papers",
         )
-    except Exception as exc:  # noqa: BLE001 -- LLM down: don't break research
+    except Exception as exc:  # noqa: BLE001
         print(f"[paper_search] relevance filter failed: {type(exc).__name__}", flush=True)
-        return papers[:max_keep]
-
-    if "NONE" in resp.upper():
+        return candidates[:max_keep]
+    cleaned = resp.strip().strip("`").strip()
+    if cleaned.upper() == "NONE":
         return []
-
-    keep: list[dict] = []
-    for n in re.findall(r"\d+", resp):
-        idx = int(n) - 1
-        if 0 <= idx < len(papers) and papers[idx] not in keep:
-            keep.append(papers[idx])
+    if not re.fullmatch(r"\d+(?:\s*,\s*\d+)*", cleaned):
+        return candidates[:max_keep]
+    keep = []
+    for number in cleaned.split(","):
+        index = int(number) - 1
+        if 0 <= index < len(candidates) and candidates[index] not in keep:
+            keep.append(candidates[index])
         if len(keep) >= max_keep:
             break
-
-    dropped_nums = [i + 1 for i in range(len(papers)) if papers[i] not in keep]
-    print(
-        f"[paper_search] relevance filter: kept {len(keep)}/{len(papers)} "
-        f"(dropped {dropped_nums})",
-        flush=True,
-    )
-    return keep if keep else papers[:max_keep]
+    return keep
 
 
 # ---------------------------------------------------------------------------
@@ -389,9 +392,9 @@ def search_papers(query: str, max_results: int = 6) -> list[dict]:
         s2_papers = fut_s2.result()
         ax_papers = fut_ax.result()
 
-    if not s2_papers:
-        # Semantic Scholar down/rate-limited -- OpenAlex as the fallback
-        s2_papers = _search_openalex(query, fetch_n)
+    if len(_deterministic_papers(query, s2_papers, fetch_n)) < 2:
+        # OpenAlex also rescues Semantic Scholar returning only off-topic rows.
+        s2_papers = _merge(s2_papers, _search_openalex(query, fetch_n))
 
     papers = _merge(s2_papers, ax_papers)
 
@@ -411,9 +414,23 @@ def search_papers(query: str, max_results: int = 6) -> list[dict]:
                 p["pdf_url"] = pdf
                 p["is_open_access"] = True
 
-    # Stable sort: papers with an accessible PDF first (most useful),
-    # otherwise keep the APIs' relevance order.
-    papers.sort(key=lambda p: (not p.get("pdf_url"),))
+    # Relevance first; PDF availability is only a tie-breaker.
+    papers.sort(
+        key=lambda p: (
+            score_record(
+                {
+                    "title": p.get("title", ""),
+                    "body": p.get("abstract", ""),
+                    "url": p.get("url") or "https://arxiv.org/abs/unknown",
+                    "doi": p.get("doi"),
+                    "venue": p.get("venue"),
+                },
+                query,
+            )["score"],
+            bool(p.get("pdf_url")),
+        ),
+        reverse=True,
+    )
 
     print(
         f"[paper_search] retrieved {len(papers)} papers "

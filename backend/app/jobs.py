@@ -126,7 +126,12 @@ def save(job, events, state="running", result=None):
 def describe(node, output):
     message = MESSAGES[node]
     if node == "researcher":
-        message = f"Retrieved {len(output['evidence'])} source passages"
+        metrics = output.get("retrieval_metrics") or {}
+        message = (
+            f"Accepted {len(output['evidence'])} relevant source passages"
+            f" ({metrics.get('rejected_irrelevant', 0)} irrelevant rejected, "
+            f"{metrics.get('duplicates_removed', 0)} duplicates removed)"
+        )
     if node == "writer" and output.get("repair_failed"):
         message = "Kept the original draft because the edits failed validation"
     if node == "critic":
@@ -138,6 +143,8 @@ def describe(node, output):
                     "message": "Matched quoted definitions to sources. AI review skipped."}
         if output["review_status"] == "needs_review":
             message = f"Requested a revision (round {output['revision_count']}) — {output['critic_feedback']}"
+        elif output["review_status"] == "insufficient_evidence":
+            message = "Insufficient relevant evidence was retrieved."
         elif not output["approved"]:
             message = "Revision limit reached. The report still needs review."
     if node == "coder" and output.get("chart_path"):
@@ -236,7 +243,7 @@ async def events(job_id, user_id, row):
                 }
             return
         if row["state"] in ("cancelled", "failed"):
-            message = steps[-1]["message"] if row["state"] == "failed" else "Research stopped."
+            message = (steps[-1]["message"] if steps else "Research failed.") if row["state"] == "failed" else "Research stopped."
             yield {"event": "failed", "data": json.dumps({"message": message})}
             return
         if time.monotonic() - heartbeat >= 12:

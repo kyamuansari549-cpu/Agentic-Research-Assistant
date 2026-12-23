@@ -1,4 +1,4 @@
-"""Bounded calls to Tavily and a keyless DuckDuckGo/Wikipedia fallback."""
+"""Bounded web retrieval with provenance preserved for relevance ranking."""
 
 import logging
 import time
@@ -30,34 +30,58 @@ def tavily_search(query, max_results, *, include_raw_content=False):
     return rows
 
 
-def _normalize(rows):
+def _normalize(rows, provider="web", query=""):
     results = []
-    for row in rows:
+    for rank, row in enumerate(rows or []):
+        if not isinstance(row, dict):
+            continue
         href = row.get("href") or row.get("url") or ""
-        body = row.get("body") or row.get("content") or ""
+        body = row.get("body") or row.get("content") or row.get("raw_content") or ""
+        if not isinstance(href, str) or not isinstance(body, str):
+            continue
         if public_link(href) and body.strip():
-            results.append({"title": row.get("title") or href, "href": href, "body": body[:1500]})
+            results.append(
+                {
+                    "title": str(row.get("title") or href)[:300],
+                    "href": href,
+                    "url": href,
+                    "body": body[:3000],
+                    "provider": provider,
+                    "provider_rank": rank,
+                    "provider_score": row.get("score"),
+                    "published_date": row.get("published_date") or row.get("date") or "",
+                    "authors": row.get("authors") or [],
+                    "query": query,
+                    "source_type": "web",
+                }
+            )
     return results
 
 
-def web_search(query: str, max_results: int = 5) -> list[dict[str, str]]:
+def web_search(query: str, max_results: int = 5, *, allow_fallback=True) -> list[dict]:
+    """Return candidates only; relevance is decided by evidence selection."""
     if settings.tavily_api_key:
         try:
-            results = _normalize(tavily_search(query, max_results))
+            results = _normalize(
+                tavily_search(query, max_results), provider="tavily", query=query
+            )
             if results:
                 return results
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
             log.warning("Tavily search failed (%s)", type(exc).__name__)
-    # Limit providers explicitly. A lookup failure never becomes a source.
+    if not allow_fallback:
+        return []
+    # DuckDuckGo only for research: Wikipedia word/entity pages caused the
+    # dictionary-source regression when a malformed query reached search.
     for attempt in range(2):
         if attempt:
             time.sleep(1)
         try:
             with DDGS(timeout=10) as search:
-                raw = search.text(query, backend="duckduckgo,wikipedia", max_results=max_results)
-            results = _normalize(raw)
+                raw = search.text(query, backend="duckduckgo", max_results=max_results)
+            results = _normalize(raw, provider="duckduckgo", query=query)
             if results:
                 return results
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- provider failure is not evidence
             log.warning("Public search failed (%s)", type(exc).__name__)
     return []

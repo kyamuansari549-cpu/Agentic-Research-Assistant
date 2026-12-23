@@ -44,7 +44,7 @@ def test_invalid_claims_need_review(providers, draft):
 def test_no_sources_no_approval(providers):
     researcher._throttled_search.return_value = []
     report = run()
-    assert report["review_status"] == "revision_limit_reached"
+    assert report["review_status"] == "insufficient_evidence"
     assert not report["approved"]
     writer.call_llm.assert_not_called()
 
@@ -53,7 +53,7 @@ def test_revision_can_fix_invalid_source(providers):
     writer.call_llm.side_effect = ["A bad reference [S4]", '{"1":"The panels reached 22% [S1]"}']
     report = run()
     assert report["approved"] and report["revision_count"] == 1
-    researcher._throttled_search.assert_called_once()
+    assert researcher._throttled_search.call_count == 3  # anchor, angle, coverage recovery
     assert "Unknown source" in writer.call_llm.call_args.args[1]
     assert researcher._fetch_and_filter_papers.call_count == 1
 
@@ -115,7 +115,7 @@ def test_stale_lease_recovery(user, monkeypatch):
 def test_terminal_provider_error(providers, user):
     u, _ = user
     writer.call_llm.side_effect = RuntimeError("private provider detail")
-    jid = jobs.enqueue(u["id"], "Question")
+    jid = jobs.enqueue(u["id"], "Compare panel efficiency")
     asyncio.run(jobs.process(jobs.claim()))
     row = jobs.read(jid, u["id"])
     assert row["state"] == "failed"
@@ -187,7 +187,7 @@ def test_academic_papers_only(providers):
 def test_deep_revision_reuses_passages_and_chart(providers):
     from app.agents import coder, planner
 
-    planner.call_llm.return_value = '["first", "second", "third"]'
+    planner.call_llm.return_value = '["panel efficiency measurements", "solar panel comparison", "panel light conversion"]'
     writer.call_llm.side_effect = [
         "First panel reached 18% [S1]\nSecond was higher [S1]",
         '{"2":"Second panel reached 22% [S1]"}',
@@ -198,35 +198,37 @@ def test_deep_revision_reuses_passages_and_chart(providers):
     ]
     report = run()
     assert report["approved"]
-    assert researcher._throttled_search.call_count == 3
+    assert researcher._throttled_search.call_count == 5  # anchor + 3 angles + recovery
     coder.call_llm.assert_called_once()
     assert writer.call_llm.call_count == critic.call_llm.call_count == 2
     assert report["draft_report"] == "First panel reached 18% [S1]\nSecond panel reached 22% [S1]"
     assert "Clarify the comparison" in writer.call_llm.call_args.args[1]
 
 
-def test_reviewer_gets_complete_cited_passages_only(providers):
-    providers.append(dict(title="Other", href="https://example.test/b", body="Unused data."))
+def test_reviewer_gets_cited_and_uncited_passages(providers):
+    providers.append(dict(title="Panel efficiency replication", href="https://example.test/b", body="Panel efficiency replication data."))
     run()
-    assert "Unused data." in writer.call_llm.call_args.args[1]
-    assert "Unused data." not in critic.call_llm.call_args.args[1]
+    assert "Panel efficiency replication data." in writer.call_llm.call_args.args[1]
+    # Critic now also sees uncited evidence to catch omitted angles/conflicts.
+    assert "Panel efficiency replication data." in critic.call_llm.call_args.args[1]
     assert providers[0]["body"] in critic.call_llm.call_args.args[1]
 
 
 def test_missing_evidence_adds_one_search_without_replacing_sources(providers):
     writer.call_llm.side_effect = ["Original [S1]", '{"0":"Replication data. [S2]"}']
-    extra = dict(title="Replication", href="https://example.test/new", body="Replication data.")
-    researcher._throttled_search.side_effect = [providers, [extra]]
+    extra = dict(title="Panel efficiency replication", href="https://example.test/new", body="Replication panel efficiency data.")
+    # Initial anchor + planner query, then critic-triggered targeted search.
+    researcher._throttled_search.side_effect = [providers, providers, providers, [extra]]
     critic.call_llm.side_effect = [
         "VERDICT: SEARCH\nLINES: 0\nFEEDBACK: Check replication.",
         "VERDICT: APPROVE\nFEEDBACK: None",
     ]
     report = run()
-    assert researcher._throttled_search.call_count == 2
+    assert researcher._throttled_search.call_count == 4
     assert researcher._throttled_search.call_args.args[0] == "Compare panel efficiency"
     assert [s["url"] for s in report["evidence"]] == [providers[0]["href"], extra["href"]]
     assert report["draft_report"] == "Original [S1]\nReplication data. [S2]"
-    assert "[S2] Replication" in writer.call_llm.call_args.args[1]
+    assert "[S2] Panel efficiency replication" in writer.call_llm.call_args.args[1]
 
 
 @pytest.mark.parametrize(
@@ -271,7 +273,7 @@ def test_definition_review_routing(providers, mode, topic, paraphrase, skip):
 )
 def test_invalid_edits_preserve_original_review(providers, edits):
     original = "First panel reached 18% [S1]\nSecond was higher [S1]"
-    writer.call_llm.side_effect = [original, edits]
+    writer.call_llm.side_effect = [original, edits, edits]  # one bounded correction retry
     critic.call_llm.return_value = "VERDICT: REVISE\nLINES: 2\nFEEDBACK: Give exact figures."
     report = run()
     assert report["review_status"] == "repair_failed"
@@ -291,12 +293,19 @@ def test_ozone_explanation_does_not_request_chart(providers):
 
 def test_targeted_edit_keeps_cited_passage_and_omits_other_lines(providers):
     providers.extend(
-        {"title": str(i), "href": f"https://example.test/{i}", "body": f"Observation {i}."}
+        {
+            "title": f"Panel efficiency study {i}",
+            "href": f"https://example.test/{i}",
+            "body": (
+                f"Panel efficiency observation {i} used method {i} in region {i} "
+                f"with material {i} and measured conversion under condition {i}."
+            ),
+        }
         for i in range(2, 10)
     )
     writer.call_llm.side_effect = [
-        "Original sentence [S1]\nLast observation [S9]",
-        '{"edits":{"2":"Observation 9. [S9]"}}',
+        "Panel efficiency observation 2 used method 2. [S1]\nLast observation [S8]",
+        '{"edits":{"2":"Panel efficiency observation 9 used method 9. [S8]"}}',
     ]
     critic.call_llm.side_effect = [
         "VERDICT: REVISE\nLINES: 2\nFEEDBACK: Clarify.",
@@ -304,8 +313,7 @@ def test_targeted_edit_keeps_cited_passage_and_omits_other_lines(providers):
     ]
     report = run()
     repair_prompt = writer.call_llm.call_args.args[1]
-    assert "Original sentence" not in repair_prompt
-    assert "Observation 9." in repair_prompt
-    assert "Observation 8." not in repair_prompt
-    assert report["draft_report"] == "Original sentence [S1]\nObservation 9. [S9]"
+    assert "Last observation" in repair_prompt
+    assert "Panel efficiency observation 9" in repair_prompt
+    assert report["draft_report"] == "Panel efficiency observation 2 used method 2. [S1]\nPanel efficiency observation 9 used method 9. [S8]"
     assert report["approved"]

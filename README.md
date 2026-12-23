@@ -124,3 +124,27 @@ The offline evaluation tests eight pairs of hand-written examples. For an option
 - `MAX_JOB_TOKENS` is a soft budget checked before model calls. In-flight requests can exceed it. Set the optional per-million prices in `.env.example` to estimate usage costs. Estimates exclude search, hosting and unsuccessful requests.
 
 Read the [operational safeguards and limits](SECURITY_AUDIT_REPORT.md) before inviting users.
+
+## Research quality pipeline
+
+The planner returns a validated structured plan and the original question is
+always searched as an anchor; malformed planner fragments such as "Which" are
+rejected instead of becoming searches. Retrieved web and paper candidates pass
+deterministic relevance, canonical/near-duplicate, authority, and diversity
+checks before writing. Evidence coverage is assessed by research angle, with
+one bounded targeted recovery round when coverage is missing. The critic sees
+claims, coverage, cited passages, and relevant uncited evidence. Reports that
+cannot be supported are labelled `insufficient_evidence` rather than approved.
+
+Offline benchmark (no live API calls):
+
+```bash
+cd backend
+python -m evaluation.benchmark --mock --out-dir evaluation/results
+```
+
+This writes JSON, CSV, and Markdown results for 25 topics. Mock results validate
+the harness only and do not measure real model quality. Live benchmarking is
+disabled unless explicitly requested with `--live` and `ARA_BENCHMARK_LIVE=1`.
+See `docs/ROOT_CAUSE_ANALYSIS.md` and `docs/CODEX_HANDOFF.md`.
+

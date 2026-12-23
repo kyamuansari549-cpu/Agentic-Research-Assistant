@@ -17,11 +17,17 @@ class AgentState(TypedDict, total=False):
     query: str
 
     # planner output
+    plan: dict
+    research_angles: list[str]
     subtasks: list[SubTask]
 
     # researcher output
     sources: list[str]
     papers: list[dict]  # real papers from paper_search (title/authors/venue/year/abstract/pdf)
+    retrieval_metrics: dict
+    coverage: dict
+    search_rounds: int
+    missing_angles: list[str]
 
     # coder output
     code_used: bool
@@ -46,5 +52,7 @@ class AgentState(TypedDict, total=False):
 
     evidence: list[dict]
     citation_issues: list[str]
+    validation_issues: list[dict]
     cited: list[str]
     review_status: str
+    quality: dict

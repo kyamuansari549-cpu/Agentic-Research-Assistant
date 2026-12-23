@@ -69,7 +69,7 @@ class Usage:
                 "seconds": round(monotonic() - self.started, 2),
                 "retries": self.counts["retries"],
                 "backoff": round(self.counts["backoff"], 2),
-                "calls": self.counts["groq"] + self.counts["gemini"] + self.counts["nvidia"],
+                "calls": len(self.attempts) or (self.counts["groq"] + self.counts["gemini"] + self.counts["nvidia"]),
                 "tokens": self.counts["total"] if not self.incomplete else None,
                 "estimated_usd": round(cost, 6) if priced and self.counts["total"] else None,
             }
