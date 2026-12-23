@@ -61,6 +61,30 @@ def sql(query):
     return query.replace("?", "%s") if USE_POSTGRES else query
 
 
+_last_ping_ok = 0.0
+
+
+def ping_db() -> bool:
+    """Run a real SELECT 1 so the free Supabase project sees application
+    activity and does not auto-pause (the self-ping only touched
+    /api/health, which never reached the DB, so login broke while
+    health stayed green). A successful ping is throttled to once per
+    6 hours; failures retry on every call so recovery shows at once."""
+    global _last_ping_ok
+    now = time.time()
+    if now - _last_ping_ok < 6 * 3600:
+        return True
+    try:
+        with get_conn() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT 1")
+            cur.fetchone()
+    except Exception:
+        return False
+    _last_ping_ok = now
+    return True
+
+
 def init_db():
     with get_conn() as conn:
         cur = conn.cursor()

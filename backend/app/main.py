@@ -195,7 +195,15 @@ def delete_report(report_id: str, user: dict = Depends(get_current_user)):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok"}
+    # Also check the database: a paused Supabase project used to leave
+    # this endpoint green while login was broken. Still HTTP 200 either
+    # way so Render's health check doesn't restart-loop the service
+    # over a DB outage; monitors should read the "database" field.
+    db_ok = db.ping_db()
+    return {
+        "status": "ok" if db_ok else "degraded",
+        "database": "ok" if db_ok else "unreachable",
+    }
 
 
 # ─────────────────────────────────────────────────────────────────────────────
