@@ -249,15 +249,19 @@ def call_llm(
     # Helper model only for small tasks. Writer/critic/follow-up always use
     # the main Gemini model when Gemini is selected or used as fallback.
     gemini_model = (helper if task in HELPER_TASKS and helper else settings.gemini_model)
+    # Cloudflare Workers AI is primary (free daily Neurons, large context);
+    # Groq and Gemini are instant fallbacks. Helper tasks still prefer the
+    # small Gemini model first when configured.
     providers = []
+    if _cloudflare_ready():
+        providers.append("cloudflare")
     if _groq_client is not None:
         providers.append("groq")
     if _fallback_ready():
         providers.append("gemini")
-        if helper and task in HELPER_TASKS and "groq" in providers:
-            providers.reverse()
-    if _cloudflare_ready():
-        providers.append("cloudflare")
+        if helper and task in HELPER_TASKS:
+            providers.remove("gemini")
+            providers.insert(0, "gemini")
     if not providers:
         raise RuntimeError(
             "No LLM provider is configured. Set GROQ_API_KEY or GOOGLE_API_KEY "
