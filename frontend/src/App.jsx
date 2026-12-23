@@ -301,6 +301,16 @@ export default function App() {
     }
   }
 
+  function handleStop() {
+    stopStream();
+    setIsRunning(false);
+    setSteps((prev) => [...prev, {
+      agent: "system",
+      status: "completed",
+      message: "Stopped by you. The partial work was discarded — ask again anytime.",
+    }]);
+  }
+
   async function handleFollowUp() {
     const question = query.trim();
     if (!question || !activeReportId || followUpLoading) return;
@@ -590,12 +600,13 @@ export default function App() {
                 </Rise>
               )}
 
-              {!isRunning && (
+              {(
                 <Rise className="convo-composer" delay={0.15}>
                   <Composer
                     query={query}
                     setQuery={setQuery}
                     onSubmit={report && activeReportId ? handleFollowUp : handleSubmit}
+                    onStop={handleStop}
                     isRunning={isRunning || followUpLoading}
                     placeholder={report && activeReportId
                       ? "Ask a follow-up about this report…"
@@ -629,6 +640,7 @@ export default function App() {
                   query={query}
                   setQuery={setQuery}
                   onSubmit={handleSubmit}
+                  onStop={handleStop}
                   isRunning={isRunning}
                   autoFocus
                   placeholder="Ask a research question…"

@@ -14,6 +14,14 @@ function LaunchIcon() {
   );
 }
 
+function StopIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <rect x="5" y="5" width="14" height="14" rx="2.5" />
+    </svg>
+  );
+}
+
 function Spinner() {
   return (
     <span className="spinner" aria-label="Working">
@@ -26,6 +34,7 @@ export default function Composer({
   query,
   setQuery,
   onSubmit,
+  onStop,
   isRunning,
   autoFocus = false,
   placeholder = "Ask a research question…",
@@ -58,8 +67,7 @@ export default function Composer({
         rows={1}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder={placeholder}
-        disabled={isRunning}
+        placeholder={isRunning ? "Agents are working… type your next question" : placeholder}
         autoFocus={autoFocus}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
@@ -76,18 +84,33 @@ export default function Composer({
             5 agents
           </span>
         </div>
-        <motion.button
-        type="submit"
-        className="send-btn"
-        disabled={isRunning || !query.trim()}
-        aria-label={isRunning ? "Agents are working" : "Send question"}
-        title={isRunning ? "Agents are working" : "Send question"}
-        whileHover={!isRunning && query.trim() ? { scale: 1.07 } : {}}
-        whileTap={!isRunning && query.trim() ? { scale: 0.92 } : {}}
-        transition={{ duration: 0.16, ease: EASE }}
-      >
-        {isRunning ? <Spinner /> : <LaunchIcon />}
-      </motion.button>
+        {isRunning && onStop ? (
+          <motion.button
+            type="button"
+            className="send-btn stop-btn"
+            onClick={onStop}
+            aria-label="Stop generating"
+            title="Stop generating"
+            whileHover={{ scale: 1.07 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ duration: 0.16, ease: EASE }}
+          >
+            <StopIcon />
+          </motion.button>
+        ) : (
+          <motion.button
+            type="submit"
+            className="send-btn"
+            disabled={isRunning || !query.trim()}
+            aria-label={isRunning ? "Agents are working" : "Send question"}
+            title={isRunning ? "Agents are working" : "Send question"}
+            whileHover={!isRunning && query.trim() ? { scale: 1.07 } : {}}
+            whileTap={!isRunning && query.trim() ? { scale: 0.92 } : {}}
+            transition={{ duration: 0.16, ease: EASE }}
+          >
+            {isRunning ? <Spinner /> : <LaunchIcon />}
+          </motion.button>
+        )}
       </div>
     </form>
   );

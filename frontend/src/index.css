@@ -793,6 +793,7 @@ textarea, input, select { font-family: var(--font); }
   box-shadow: 0 0 0 4px var(--accent-dim), 0 8px 20px -6px var(--glow);
 }
 .send-btn:active:not(:disabled) { transform: scale(0.94); }
+.stop-btn { background: var(--text); color: var(--bg); }
 .send-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 
 /* ═══════════════════════════════════════════════════
