@@ -27,7 +27,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.schemas import (
     ResearchRequest, ResearchJobResponse,
-    FollowUpRequest, FollowUpResponse,
+    FollowUpRequest, FollowUpResponse, ExtractTextResponse,
     ParaphraseRequest, ParaphraseResponse,
     PlagiarismRequest, PlagiarismResponse,
     AIDetectRequest, AIDetectResponse,
@@ -52,6 +52,7 @@ from app.tools.pdf_parser import parse_pdf, store_pdf_session, get_pdf_session, 
 from app.tools.gap_finder import find_research_gaps, chat_with_pdf
 from app.tools.summarizer import summarize
 from app.tools.follow_up import answer_follow_up
+from app.tools.extract import IMAGE_TYPES, extract_pdf_text, extract_image_text
 
 db.init_db()
 
@@ -435,6 +436,55 @@ def ai_detect(req: AIDetectRequest, user: dict = Depends(get_current_user)):
         signals_found=signals,
         overall_summary=result.get("overall_summary", ""),
         disclaimer=result.get("disclaimer", ""),
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# File -> text extraction (shared by all text tools)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@app.post("/api/extract-text", response_model=ExtractTextResponse)
+async def extract_text(
+    file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    """Extract text from a PDF or image so any text tool can use it."""
+    limit_user(user["id"], "extract-text", max_requests=20)
+    filename = file.filename or ""
+    lower = filename.lower()
+    is_pdf = lower.endswith(".pdf")
+    image_mime = next((m for ext, m in IMAGE_TYPES.items() if lower.endswith(ext)), None)
+    if not is_pdf and not image_mime:
+        raise HTTPException(
+            status_code=400,
+            detail="Only PDF, PNG, JPG or WebP files are supported.",
+        )
+    contents = await file.read()
+    cap = 20 * 1024 * 1024 if is_pdf else 10 * 1024 * 1024
+    if len(contents) > cap:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File must be smaller than {cap // (1024 * 1024)} MB.",
+        )
+    try:
+        text = (
+            extract_pdf_text(contents, filename)
+            if is_pdf
+            else extract_image_text(contents, image_mime)
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=422, detail=f"Could not extract text: {e}")
+    truncated = len(text) > MAX_TEXT_CHARS
+    return ExtractTextResponse(
+        text=text[:MAX_TEXT_CHARS],
+        filename=filename,
+        kind="pdf" if is_pdf else "image",
+        char_count=min(len(text), MAX_TEXT_CHARS),
+        truncated=truncated,
     )
 
 

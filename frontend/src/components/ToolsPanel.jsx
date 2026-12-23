@@ -8,6 +8,7 @@ import remarkGfm from "remark-gfm";
 import {
   paraphraseText, checkPlagiarism, detectAIContent,
   uploadPDF, chatWithPDF, deletePDFSession, summarizeText, findResearchGaps,
+  extractTextFromFile,
 } from "../api";
 
 // ─── Shared helpers ────────────────────────────────────────────────
@@ -34,6 +35,47 @@ function CopyBtn({ text }) {
   );
 }
 
+// Upload a PDF/image, extract its text into the tool's textarea.
+function UploadBar({ onText, disabled }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const inputRef = useRef(null);
+
+  async function handleFile(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true); setNote(""); setError("");
+    try {
+      const r = await extractTextFromFile(file);
+      onText(r.text);
+      setNote(
+        `${r.filename} — ${r.char_count.toLocaleString()} characters extracted` +
+        (r.truncated ? " (trimmed to the tool limit)" : "")
+      );
+    } catch (err) {
+      setError(err.message === "UNAUTHENTICATED"
+        ? "Please sign in to upload files." : err.message);
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="upload-bar">
+      <input ref={inputRef} type="file" hidden
+        accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+        onChange={handleFile} />
+      <button type="button" className="upload-btn" disabled={disabled || busy}
+        onClick={() => inputRef.current?.click()}>
+        {busy ? "Extracting text…" : "Upload PDF or image"}
+      </button>
+      <span className="upload-hint">or paste text below</span>
+      {note && <span className="upload-note">{note}</span>}
+      {error && <span className="upload-error" role="alert">{error}</span>}
+    </div>
+  );
+}
+
 // ─── 1. Paraphrase ─────────────────────────────────────────────────
 
 function Paraphrase() {
@@ -54,6 +96,7 @@ function Paraphrase() {
   return (
     <form onSubmit={run} className="tool-form">
       <label className="tool-label">Text to paraphrase</label>
+      <UploadBar onText={setText} disabled={loading} />
       <textarea className="tool-textarea" rows={7}
         placeholder="Paste or type your text here…"
         value={text} onChange={e => setText(e.target.value)} disabled={loading} />
@@ -121,6 +164,7 @@ function Plagiarism() {
   return (
     <form onSubmit={run} className="tool-form">
       <label className="tool-label">Text to check</label>
+      <UploadBar onText={setText} disabled={loading} />
       <textarea className="tool-textarea" rows={8}
         placeholder="Paste the text you want to check…"
         value={text} onChange={e => setText(e.target.value)} disabled={loading} />
@@ -192,6 +236,7 @@ function AIDetect() {
   return (
     <form onSubmit={run} className="tool-form">
       <label className="tool-label">Text to analyse</label>
+      <UploadBar onText={setText} disabled={loading} />
       <textarea className="tool-textarea" rows={8}
         placeholder="Paste text to check for AI content…"
         value={text} onChange={e => setText(e.target.value)} disabled={loading} />
@@ -353,6 +398,7 @@ function Summarize() {
   return (
     <form onSubmit={run} className="tool-form">
       <label className="tool-label">Text to summarize</label>
+      <UploadBar onText={setText} disabled={loading} />
       <textarea className="tool-textarea" rows={8}
         placeholder="Paste the text you want to summarize…"
         value={text} onChange={e => setText(e.target.value)} disabled={loading} />
@@ -413,6 +459,7 @@ function ResearchGaps() {
   return (
     <form onSubmit={run} className="tool-form">
       <label className="tool-label">Research paper or excerpt</label>
+      <UploadBar onText={setText} disabled={loading} />
       <textarea className="tool-textarea" rows={9}
         placeholder="Paste the paper text, abstract, or any section…"
         value={text} onChange={e => setText(e.target.value)} disabled={loading} />

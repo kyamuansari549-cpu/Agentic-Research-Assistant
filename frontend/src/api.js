@@ -154,6 +154,22 @@ export async function detectAIContent(text) {
   return res.json();
 }
 
+export async function extractTextFromFile(file) {
+  const formData = new FormData();
+  formData.append("file", file);
+  const res = await fetch(`${API_BASE}/api/extract-text`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: formData,
+  });
+  if (res.status === 401) throw new Error("UNAUTHENTICATED");
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Could not extract text from that file");
+  }
+  return res.json(); // { text, filename, kind, char_count, truncated }
+}
+
 export async function uploadPDF(file) {
   const formData = new FormData();
   formData.append("file", file);

@@ -1210,6 +1210,28 @@ textarea, input, select { font-family: var(--font); }
   display: block;
   margin-bottom: 0.1rem;
 }
+.upload-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-bottom: 0.6rem;
+}
+.upload-btn {
+  background: var(--bg-2);
+  border: 1px dashed var(--border-2);
+  border-radius: var(--r2);
+  color: var(--text);
+  font-size: 0.82rem;
+  padding: 0.45rem 0.85rem;
+  cursor: pointer;
+  transition: border-color 0.16s ease, color 0.16s ease;
+}
+.upload-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.upload-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.upload-hint { color: var(--text-3); font-size: 0.78rem; }
+.upload-note { color: var(--accent); font-size: 0.78rem; }
+.upload-error { color: #e0655f; font-size: 0.78rem; }
 .tool-textarea {
   width: 100%;
   background: var(--bg-2);

@@ -29,6 +29,14 @@ class FollowUpResponse(BaseModel):
     answer: str
 
 
+class ExtractTextResponse(BaseModel):
+    text: str
+    filename: str
+    kind: str          # pdf | image
+    char_count: int
+    truncated: bool
+
+
 class AgentEvent(BaseModel):
     """
     A single event emitted while the agent graph runs.
