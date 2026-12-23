@@ -163,6 +163,7 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false); // desktop collapse
 
   const [query, setQuery] = useState("");
+  const [submittedQuery, setSubmittedQuery] = useState(""); // shown as the user bubble
   const [steps, setSteps] = useState([]);
   const [report, setReport] = useState("");
   const [chartPath, setChartPath] = useState(null);
@@ -246,6 +247,7 @@ export default function App() {
   function handleNewChat() {
     stopStream();
     setQuery("");
+    setSubmittedQuery("");
     setSteps([]);
     setReport("");
     setChartPath(null);
@@ -263,7 +265,11 @@ export default function App() {
     setSidebarOpen(false);
   }
 
-  async function handleSubmit() {
+  async function handleSubmit(retryQuery) {
+    const question = (retryQuery ?? query).trim();
+    if (!question) return;
+    setSubmittedQuery(question);
+    setQuery("");
     stopStream();
     setSteps([]); setReport(""); setChartPath(null);
     clearError(); setIsRunning(true); setHasStarted(true);
@@ -271,7 +277,7 @@ export default function App() {
     setActiveReportId(null);
     setFollowUps([]);
     try {
-      const jobId = await startResearch(query);
+      const jobId = await startResearch(question);
       closeStreamRef.current = streamResearch(jobId, {
         onStep: (step) => {
           setSteps((prev) => [...prev, step]);
@@ -339,7 +345,7 @@ export default function App() {
     setActivePage("research");
     try {
       const r = await fetchReport(reportId);
-      setQuery(r.query); setReport(r.report_markdown); setChartPath(r.chart_path);
+      setSubmittedQuery(r.query); setQuery(""); setReport(r.report_markdown); setChartPath(r.chart_path);
     } catch (err) { showError(err.message); }
   }
 
@@ -523,7 +529,7 @@ export default function App() {
               <button
                 type="button"
                 className="error-retry"
-                onClick={() => { clearError(); handleSubmit(); }}
+                onClick={() => { clearError(); handleSubmit(submittedQuery); }}
               >
                 Try again
               </button>
@@ -536,7 +542,7 @@ export default function App() {
           hasStarted ? (
             /* ── Active conversation ── */
             <motion.div key="convo" className="convo" {...viewMotion}>
-              <Rise className="convo-query-card">{query}</Rise>
+              <Rise className="convo-query-card">{submittedQuery}</Rise>
 
               <Rise className="convo-block activity-block" delay={0.05}>
                 <button
