@@ -430,16 +430,18 @@ def _clean_source_text(text: str) -> str:
     return re.sub(r"\[S\d+\]", "[source]", str(text or ""), flags=re.IGNORECASE)
 
 
-def source_block(sources):
+def source_block(sources, max_passage_chars=None):
     blocks = []
     for source in sources or []:
         authors = ", ".join(source.get("authors") or [])
         meta = " ".join(
             str(value) for value in (source.get("year") or "", authors) if value
         )
+        passage = _clean_source_text(source.get("passage", ""))
+        if max_passage_chars:
+            passage = passage[:max_passage_chars]
         blocks.append(
-            f"[{source['id']}] {_clean_source_text(source.get('title', ''))} {meta}\n"
-            f"{_clean_source_text(source.get('passage', ''))}"
+            f"[{source['id']}] {_clean_source_text(source.get('title', ''))} {meta}\n{passage}"
         )
     return "\n\n".join(blocks)
 

@@ -120,7 +120,7 @@ def critic_node(state):
         uncited = [source for source in evidence if source["id"] not in cited]
         # Full cited passages plus uncited evidence (bounded) so omitted
         # angles/conflicts are visible to the critic.
-        passages = cited_passages + uncited[:6] if cited_passages else evidence[:8]
+        passages = cited_passages + uncited[:3] if cited_passages else evidence[:8]
         claims = extract_claims(state["draft_report"])
         result = call_llm(
             SYSTEM_PROMPT,
@@ -129,7 +129,7 @@ def critic_node(state):
             f"Coverage\n{json.dumps(coverage)[:3000]}\n"
             f"Claims\n{json.dumps(claims)[:6000]}\n"
             f"Draft\n{numbered(state['draft_report'])}\n"
-            f"Passages\n{source_block(passages)}",
+            f"Passages\n{source_block(passages, max_passage_chars=1000)}",
             temperature=0.0,
             task="critic",
         )

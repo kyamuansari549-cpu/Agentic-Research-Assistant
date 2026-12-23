@@ -101,7 +101,7 @@ def _call_groq_once(system_prompt: str, user_prompt: str, temperature: float, ma
         # covers both 429 and 5xx (overload / internal errors). Anything
         # else (401 bad key, 400 bad request, 404 retired model) is
         # non-transient: fail fast so the real cause surfaces.
-        if exc.status_code in _TRANSIENT_CODES:
+        if exc.status_code in _TRANSIENT_CODES or exc.status_code == 413:
             raise _TransientLLMError(
                 "groq", exc.status_code, _retry_after(exc.response.headers)
             ) from exc
