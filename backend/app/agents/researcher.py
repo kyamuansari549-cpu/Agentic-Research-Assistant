@@ -1,72 +1,230 @@
-"""Retrieve passages once. The writer synthesizes the original evidence directly."""
+"""Retrieve, relevance-rank, and coverage-check evidence before writing."""
 
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 
+from app.agents.planner import validate_query
 from app.config import settings
 from app.state import AgentState
-from app.tools.evidence import collect
+from app.tools.evidence import assess_coverage, canonical_url, score_record, select_evidence
 from app.tools.paper_search import filter_relevant_papers, search_papers
 from app.tools.web_search import web_search
 
-# Space keyless search starts. Tavily runs concurrently.
 _search_lock = threading.Lock()
 _last_search_time = [0.0]
 INTER_SEARCH_DELAY_SECONDS = 2
 _NEEDS_THROTTLE = not bool(settings.tavily_api_key)
+MODE_LIMITS = {"quick": 6, "deep": 15, "academic": 20}
 
 
 def _throttled_search(query: str, max_results: int = 5):
     if not _NEEDS_THROTTLE:
         return web_search(query, max_results=max_results)
-
     with _search_lock:
         wait = INTER_SEARCH_DELAY_SECONDS - (time.monotonic() - _last_search_time[0])
         if wait > 0:
             time.sleep(wait)
-        # Space request starts without holding the lock during network I/O.
         _last_search_time[0] = time.monotonic()
     return web_search(query, max_results=max_results)
 
 
 def _fetch_and_filter_papers(query: str) -> list:
-    """Paper search + relevance gate as one unit (runs on a worker thread)."""
-    papers = search_papers(query, max_results=10)
+    papers = search_papers(query, max_results=12)
     if settings.enable_paper_relevance_filter:
-        papers = filter_relevant_papers(query, papers, max_keep=6)
-    return papers[:6]
+        papers = filter_relevant_papers(query, papers, max_keep=8)
+    return papers[:8]
+
+
+def _safe_search(query: str, max_results: int, angle_id: str) -> list[dict]:
+    try:
+        records = _throttled_search(query, max_results=max_results)
+    except Exception as exc:  # noqa: BLE001 -- one provider must not kill the job
+        print(f"[researcher] web search failed: {type(exc).__name__}", flush=True)
+        return []
+    tagged = []
+    for rank, record in enumerate(records or []):
+        if isinstance(record, dict):
+            tagged.append(
+                {
+                    **record,
+                    "query": record.get("query") or query,
+                    "angle_id": record.get("angle_id") or angle_id,
+                    "provider_rank": record.get("provider_rank", rank),
+                }
+            )
+    return tagged
+
+
+def _merge_previous(previous, new_evidence, query, angles, entities, limit):
+    """Keep cited/relevant old IDs stable; retire irrelevant uncited evidence."""
+    retained = []
+    for source in previous or []:
+        scored = score_record(
+            {
+                "title": source.get("title", ""),
+                "body": source.get("passage", ""),
+                "url": source.get("url", ""),
+            },
+            query,
+            angles,
+            entities,
+        )
+        if scored["score"] >= 0.08 and not scored["dictionary_like"]:
+            retained.append(source)
+    seen = {canonical_url(source["url"]) for source in retained}
+    merged = list(retained)
+    next_id = max(
+        [int(source["id"][1:]) for source in retained if source.get("id", "S0")[1:].isdigit()]
+        or [0]
+    )
+    for source in new_evidence:
+        if canonical_url(source["url"]) in seen:
+            continue
+        next_id += 1
+        merged.append({**source, "id": f"S{next_id}"})
+        seen.add(canonical_url(source["url"]))
+        if len(merged) >= limit:
+            break
+    return merged
 
 
 def researcher_node(state: AgentState) -> dict:
-    scope = state.get("options", {}).get("scope", "all")
-    subtasks = [] if scope == "papers" else state["subtasks"]
-    queries = list(dict.fromkeys(t["description"][:380] for t in subtasks))
-    papers = [] if scope == "web" else state.get("papers")
-    paper_future = None
-    if state.get("revision_count"):
-        # Search the original query once. Never send draft or review text to a search provider.
-        queries = [] if scope == "papers" else [state["query"][:380]]
-    with ThreadPoolExecutor(max_workers=min(6, len(queries) + 1)) as pool:
-        if papers is None:
-            paper_future = pool.submit(copy_context().run, _fetch_and_filter_papers, state["query"])
-        futures = [pool.submit(_throttled_search, query) for query in queries]
-        results = [future.result() for future in futures]
-        if paper_future is not None:
-            try:
-                papers = paper_future.result()
-            except Exception as exc:  # noqa: BLE001 -- never break research
-                print(f"[researcher] paper search failed: {type(exc).__name__}", flush=True)
-                papers = []
-    records = [record for result in results for record in result]
-    # Append new results after existing sources to preserve their citation IDs.
+    options = state.get("options", {})
+    scope = options.get("scope", "all")
+    mode = options.get("mode", "deep")
+    limit = MODE_LIMITS.get(mode, 15)
+    query = state["query"]
+    plan = state.get("plan") or {}
+    entities = plan.get("entities") or []
+    angles = state.get("research_angles") or [
+        task["description"] for task in state.get("subtasks", [])
+    ] or [query]
     previous = state.get("evidence", [])
+    revision = bool(state.get("revision_count"))
+    search_rounds = int(state.get("search_rounds") or 0)
+
+    if revision:
+        missing = state.get("missing_angles") or []
+        targeted = [
+            angle for angle in missing if validate_query(angle, query, entities)
+        ]
+        queries = targeted[:2] or [query]
+    else:
+        queries = [
+            task["description"]
+            for task in state.get("subtasks", [])
+            if validate_query(task["description"], query, entities)
+        ]
+        if query not in queries:
+            queries.insert(0, query)
+        queries = list(dict.fromkeys(queries))
+    if scope == "papers":
+        web_queries = []
+    else:
+        web_queries = queries[: 2 if mode == "quick" else 4]
+
+    papers = [] if scope == "web" else state.get("papers")
+    # Papers-only critic SEARCH must retrieve again; ordinary revision with
+    # existing papers does not repeat the same paper query.
+    fetch_papers = scope != "web" and (
+        papers is None or (revision and scope == "papers")
+    )
+    paper_queries = [query]
+    if mode == "academic" and angles:
+        for angle in angles:
+            if angle.casefold() != query.casefold() and validate_query(angle, query, entities):
+                paper_queries.append(angle)
+                break
+
+    records: list[dict] = []
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        paper_futures = []
+        if fetch_papers:
+            paper_futures = [
+                pool.submit(copy_context().run, _fetch_and_filter_papers, paper_query)
+                for paper_query in paper_queries
+            ]
+        web_futures = [
+            pool.submit(
+                copy_context().run,
+                _safe_search,
+                web_query,
+                5 if mode == "quick" else 6,
+                f"a{index + 1}",
+            )
+            for index, web_query in enumerate(web_queries)
+        ]
+        for future in web_futures:
+            records.extend(future.result())
+        if paper_futures:
+            fetched = []
+            for future in paper_futures:
+                try:
+                    fetched.extend(future.result())
+                except Exception as exc:  # noqa: BLE001
+                    print(
+                        f"[researcher] paper search failed: {type(exc).__name__}",
+                        flush=True,
+                    )
+            papers = fetched
+
+    paper_records = []
+    for rank, paper in enumerate(papers or []):
+        if isinstance(paper, dict):
+            paper_records.append(
+                {
+                    **paper,
+                    "provider": paper.get("provider") or "academic",
+                    "provider_rank": paper.get("provider_rank", rank),
+                    "query": paper.get("query") or query,
+                    "source_type": "paper",
+                }
+            )
+    candidates = paper_records + records
+    evidence, metrics = select_evidence(candidates, query, angles, entities, limit)
     if previous:
-        records = [{**s, "body": s["passage"]} for s in previous] + records
-    evidence = collect(records if previous else papers + records)
+        evidence = _merge_previous(previous, evidence, query, angles, entities, limit)
+    coverage = assess_coverage(angles, evidence, query)
+
+    # One bounded targeted recovery round before the writer sees evidence.
+    if (
+        not revision
+        and coverage["requires_more_research"]
+        and search_rounds == 0
+        and scope != "papers"
+    ):
+        missing = coverage["missing_angles"][:2]
+        recovery_queries = [
+            angle if validate_query(angle, query, entities) else query
+            for angle in missing
+        ] or [query]
+        recovery_records = []
+        for index, recovery_query in enumerate(recovery_queries):
+            recovery_records.extend(_safe_search(recovery_query, 6, f"recovery-{index + 1}"))
+        if recovery_records:
+            recovered, recovery_metrics = select_evidence(
+                recovery_records, query, angles, entities, limit
+            )
+            evidence = _merge_previous(evidence, recovered, query, angles, entities, limit)
+            for key in ("retrieved", "rejected", "duplicates_removed", "rejected_irrelevant"):
+                metrics[key] = metrics.get(key, 0) + recovery_metrics.get(key, 0)
+            metrics["accepted"] = len(evidence)
+            metrics["domains"] = len({source["domain"] for source in evidence})
+            coverage = assess_coverage(angles, evidence, query)
+        search_rounds += 1
+    elif revision:
+        search_rounds += 1
+
+    metrics["coverage"] = coverage["overall_coverage"]
+    metrics["missing_angles"] = coverage["missing_angles"]
     return {
-        "sources": [s["url"] for s in evidence],
+        "sources": [source["url"] for source in evidence],
         "evidence": evidence,
-        "papers": papers,
+        "papers": papers or [],
+        "retrieval_metrics": metrics,
+        "coverage": coverage,
+        "missing_angles": coverage["missing_angles"],
+        "search_rounds": search_rounds,
     }
