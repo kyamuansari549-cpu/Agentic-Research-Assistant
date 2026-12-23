@@ -57,7 +57,7 @@ def _safe_search(query: str, max_results: int, angle_id: str) -> list[dict]:
     return tagged
 
 
-def _merge_previous(previous, new_evidence, query, angles, entities, limit):
+def _merge_previous(previous, new_evidence, query, angles, entities, limit, cited_ids=()):
     """Keep cited/relevant old IDs stable; retire irrelevant uncited evidence."""
     retained = []
     for source in previous or []:
@@ -71,7 +71,9 @@ def _merge_previous(previous, new_evidence, query, angles, entities, limit):
             angles,
             entities,
         )
-        if scored["score"] >= 0.08 and not scored["dictionary_like"]:
+        if source.get("id") in set(cited_ids) or (
+            scored["score"] >= 0.08 and not scored["dictionary_like"]
+        ):
             retained.append(source)
     seen = {canonical_url(source["url"]) for source in retained}
     merged = list(retained)
@@ -80,6 +82,8 @@ def _merge_previous(previous, new_evidence, query, angles, entities, limit):
         or [0]
     )
     for source in new_evidence:
+        if len(merged) >= limit:
+            break
         if canonical_url(source["url"]) in seen:
             continue
         next_id += 1
@@ -185,7 +189,7 @@ def researcher_node(state: AgentState) -> dict:
     candidates = paper_records + records
     evidence, metrics = select_evidence(candidates, query, angles, entities, limit)
     if previous:
-        evidence = _merge_previous(previous, evidence, query, angles, entities, limit)
+        evidence = _merge_previous(previous, evidence, query, angles, entities, limit, state.get("cited") or ())
     coverage = assess_coverage(angles, evidence, query)
 
     # One bounded targeted recovery round before the writer sees evidence.

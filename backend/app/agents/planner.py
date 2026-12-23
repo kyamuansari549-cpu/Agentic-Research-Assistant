@@ -149,6 +149,15 @@ def parse_plan(raw: str, original: str, limit: int) -> tuple[ResearchPlan, list[
         plan.search_queries = parsed
         plan.research_angles = parsed
 
+    # Entities are model output too: drop any with no overlap with the
+    # original question so they cannot legitimize off-topic searches.
+    original_terms = content_terms(original)
+    plan.entities = [
+        entity
+        for entity in plan.entities
+        if content_terms(entity) & original_terms
+        or entity.casefold() in original.casefold()
+    ]
     valid = []
     for candidate in candidates:
         cleaned = _clean_query(candidate)
