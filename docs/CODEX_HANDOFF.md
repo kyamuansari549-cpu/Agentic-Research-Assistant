@@ -2,7 +2,7 @@
 
 This document is the continuation handoff for the `feature/research-quality-overhaul` branch. It is written so another engineering agent can review or continue the work without repeating the full investigation.
 
-> Placeholders marked `TODO(main-agent)` must be filled by the main agent after final implementation, testing, commit, push, and pull-request creation. Do not treat placeholder text as a result.
+> Implementation, testing, branch push, and pull-request creation are complete. CI status is recorded below as observed at handoff time.
 
 ## Repository and branch
 
@@ -11,10 +11,10 @@ This document is the continuation handoff for the `feature/research-quality-over
 - Production backend: `https://agentic-research-assistant-2hue.onrender.com`
 - Working branch: `feature/research-quality-overhaul`
 - Starting commit: `9a6f15f` — `Connect Nemotron Super VL to opt-in local research and benchmark workflows`
-- Final implementation commit: `TODO(main-agent): fill final commit SHA and subject`
-- Pull request: `TODO(main-agent): fill PR URL, or state why no PR was opened`
-- Deployment status: not deployed by this branch work unless the main agent explicitly records otherwise here: `TODO(main-agent): confirm not deployed / deployment details`
-- Source ZIP: `TODO(main-agent): fill ZIP path/name if produced`
+- Final implementation commit: `1e403e9` (Revert CI workflow change pending workflow-scope authorization); implementation commits `a1eb967`, `3fda5a8`, `1c11deb`. This handoff update is a subsequent docs-only commit.
+- Pull request: https://github.com/kyamuansari549-cpu/Agentic-Research-Assistant/pull/7
+- Deployment status: not merged and not deployed to production. Vercel created a PR preview deployment automatically; production remains on main.
+- Source ZIP: `Agentic-Research-Assistant-quality-overhaul-1e403e9.zip` (git archive of 1e403e9), plus `ara-quality-overhaul-1e403e9.patch`, delivered to the user.
 
 ## Objective
 
@@ -384,7 +384,7 @@ Do not fill this section from expectation. Copy actual outcomes only.
 - Frontend build: `npm run build` = passed (Vite, 696 modules).
 - Browser tests: skipped locally (RUN_BROWSER not set; counted in the 1 skipped). CI runs them with Chromium.
 - PostgreSQL compatibility: not run locally; CI runs `python -m evaluation.postgres` against postgres:16.
-- CI status: `TODO(main-agent): fill CI run/status after push, or state pending`
+- CI status: PR #7 regression check was queued/running at handoff time; Vercel preview checks passed. Verify current status on the PR before merging.
 
 ## Before-versus-after comparison
 
