@@ -56,9 +56,9 @@ export default function AgentTimeline({ steps, isRunning }) {
             <div className="entry-body">
               <div className="entry-head">
                 <span className="agent-label" style={{ color: meta.color }}>
-                  {meta.label}
+                  {meta.label}{step.seconds != null && <> · {step.seconds}s</>}
                 </span>
-                {isRevision && <span className="loop-badge">↻ loop back to RESEARCHER</span>}
+                {isRevision && <span className="loop-badge">↻ revision</span>}
               </div>
               <p>
                 {step.message}

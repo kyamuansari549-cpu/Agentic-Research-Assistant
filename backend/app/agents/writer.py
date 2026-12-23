@@ -29,7 +29,7 @@ def writer_node(state):
         draft = call_llm(
             SYSTEM_PROMPT + "\n" + guidance,
             f"Question\n{state['query']}\n\nPassages\n{source_block(evidence)}\n\n"
-            f"Notes\n{chr(10).join(state.get('research_notes', []))}\n\n"
+            f"Cover these angles\n{chr(10).join(t['description'] for t in state.get('subtasks', []))}\n\n"
             f"Analysis\n{state.get('code_output') or ''}\n\n"
             f"Review feedback\n{state.get('critic_feedback', '')}",
         )

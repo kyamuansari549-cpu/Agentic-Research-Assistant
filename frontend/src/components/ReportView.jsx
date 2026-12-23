@@ -219,6 +219,10 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
         <p>Mode · {options.mode} · {options.format}</p>
         <p>Sources · {{all:"Web and research papers",papers:"Research papers only",web:"Web only"}[options.scope]}</p>
         <p>Review passes · {(metadata.revision_count || 0) + 1}</p>
+        {usage?.stages?.length > 0 && <details>
+          <summary>Processing time by step</summary>
+          {usage.stages.map((step, index) => <p key={index}>{step.agent} · {step.seconds}s</p>)}
+        </details>}
         <p>The reviewer checks the draft against retrieved passages. Check the original sources before using important claims.</p>
       </details>}
       {evidence.length > 0 && <section className="sources">

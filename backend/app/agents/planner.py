@@ -26,6 +26,8 @@ def planner_node(state: AgentState) -> dict:
     query = state["query"]
     options = state.get("options", {})
     limit = 1 if options.get("mode") == "quick" else settings.max_subtasks
+    if options.get("scope") == "papers":
+        return {"subtasks": [], "revision_count": 0, "sources": []}
     raw = call_llm(
         SYSTEM_PROMPT,
         f"Research question: {query}\nMax sub-questions: {limit}",
@@ -39,7 +41,6 @@ def planner_node(state: AgentState) -> dict:
             for i, desc in enumerate(subtasks)
         ],
         "revision_count": 0,
-        "research_notes": [],
         "sources": [],
     }
 

@@ -130,7 +130,8 @@ def call_llm(system_prompt: str, user_prompt: str, temperature: float = 0.3) -> 
 
     for attempt in range(len(_RETRY_DELAYS) + 1):
         if attempt:
-            wait = _RETRY_DELAYS[attempt - 1]
+            # A different provider can accept a request immediately.
+            wait = 0 if attempt == 1 and len(providers) > 1 else _RETRY_DELAYS[attempt - 1]
             print(
                 f"[llm] waiting {wait}s before retry "
                 f"{attempt + 1}/{len(_RETRY_DELAYS) + 1}...",

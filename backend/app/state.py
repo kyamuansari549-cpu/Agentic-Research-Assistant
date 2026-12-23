@@ -20,7 +20,6 @@ class AgentState(TypedDict, total=False):
     subtasks: list[SubTask]
 
     # researcher output
-    research_notes: list[str]
     sources: list[str]
     papers: list[dict]  # real papers from paper_search (title/authors/venue/year/abstract/pdf)
 
@@ -36,6 +35,7 @@ class AgentState(TypedDict, total=False):
 
     # critic output / control flow
     critic_feedback: str
+    search_needed: bool
     approved: bool
     revision_count: int
 

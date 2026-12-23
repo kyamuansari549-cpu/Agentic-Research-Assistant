@@ -56,7 +56,6 @@ def providers(monkeypatch):
     monkeypatch.setattr(planner, "call_llm", Mock(return_value='["How do the panels compare?"]'))
     monkeypatch.setattr(researcher, "_fetch_and_filter_papers", Mock(return_value=[]))
     monkeypatch.setattr(researcher, "_throttled_search", Mock(return_value=records))
-    monkeypatch.setattr(researcher, "call_llm", Mock(return_value=records[0]["body"]))
     monkeypatch.setattr(coder, "call_llm", Mock(return_value="{}"))
     monkeypatch.setattr(
         writer,

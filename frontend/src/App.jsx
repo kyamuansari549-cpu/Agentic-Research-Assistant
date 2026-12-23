@@ -147,7 +147,20 @@ export default function App() {
   return <Workspace key={session} reset={() => setSession(n => n + 1)} />;
 }
 
+function Elapsed({ started }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - started) / 1000));
+  return <span title="Elapsed since submission" style={{fontVariantNumeric:"tabular-nums"}}>
+    {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+  </span>;
+}
+
 function Workspace({ reset }) {
+  const [started, setStarted] = useState(Date.now);
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [backendSlow, setBackendSlow] = useState(false);
@@ -258,7 +271,8 @@ function Workspace({ reset }) {
         }
         const pending = sessionStorage.getItem("job-" + account.id);
         if (pending) {
-          const { jobId, question } = JSON.parse(pending);
+          const { jobId, question, started } = JSON.parse(pending);
+          setStarted(started || Date.now());
           setSubmittedQuery(question);
           setHasStarted(true);
           connect(jobId, account.id);
@@ -355,6 +369,8 @@ function Workspace({ reset }) {
     setSubmittedQuery(question);
     setQuery("");
     setSteps([]); setReport(""); setChartPath(null); setMetadata({});
+    const started = Date.now();
+    setStarted(started);
     clearError(); setIsRunning(true); setHasStarted(true);
     setActivityOpen(false); setActiveReportId(null); setFollowUps([]);
     try {
@@ -363,7 +379,7 @@ function Workspace({ reset }) {
         cancelResearch(jobId);
         return;
       }
-      sessionStorage.setItem("job-" + user.id, JSON.stringify({ jobId, question }));
+      sessionStorage.setItem("job-" + user.id, JSON.stringify({ jobId, question, started }));
       connect(jobId, user.id);
     } catch (err) {
       if (run !== generation.current) return;
@@ -639,6 +655,7 @@ function Workspace({ reset }) {
                     aria-label={activityOpen ? "Collapse agent activity" : "Expand agent activity"}
                   >
                     <span className="activity-toggle-label">Agent activity</span>
+                    {isRunning && <Elapsed started={started} />}
                     <span className="activity-summary">
                       {steps.length === 0 ? (
                         isRunning ? "Starting…" : "No activity yet"

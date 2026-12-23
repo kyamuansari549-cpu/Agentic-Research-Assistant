@@ -43,7 +43,7 @@ def build_graph():
     graph.add_conditional_edges(
         "critic",
         route_after_critic,
-        {"researcher": "researcher", "finalize": "finalize"},
+        {"researcher": "researcher", "writer": "writer", "finalize": "finalize"},
     )
     graph.add_edge("finalize", END)
 

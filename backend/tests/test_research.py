@@ -53,7 +53,8 @@ def test_revision_can_fix_invalid_source(providers):
     writer.call_llm.side_effect = ["A bad reference [S4]", "The panels reached 22% [S1]"]
     report = run()
     assert report["approved"] and report["revision_count"] == 1
-    assert "Unknown source" in researcher._throttled_search.call_args.args[0]
+    researcher._throttled_search.assert_called_once()
+    assert "Unknown source" in writer.call_llm.call_args.args[1]
     assert researcher._fetch_and_filter_papers.call_count == 1
 
 
@@ -77,6 +78,9 @@ def test_full_job_persists_feedback_and_replays_without_new_calls(providers, use
         rows = api.get("/api/reports", headers=headers).json()
         assert len(rows) == 1
         report = api.get("/api/reports/" + rows[0]["id"], headers=headers).json()
+        stages = report["metadata"]["usage"]["stages"]
+        assert [s["agent"] for s in stages].count("writer") == 2
+        assert all(s["seconds"] >= 0 for s in stages)
         assert report["metadata"]["review_status"] == "revision_limit_reached"
         assert "Missing comparison" in report["metadata"]["critic_feedback"]
         assert "invented.test" not in report["report_markdown"]
@@ -174,3 +178,41 @@ def test_academic_papers_only(providers):
     research_graph.invoke({"job_id": "test", "query": "Compare panels", "options": options})
     researcher._throttled_search.assert_not_called()
     assert "study methods" in writer.call_llm.call_args.args[0]
+
+
+def test_deep_revision_reuses_passages_and_chart(providers):
+    from app.agents import coder, planner
+
+    planner.call_llm.return_value = '["first", "second", "third"]'
+    critic.call_llm.side_effect = [
+        "VERDICT: REVISE\nFEEDBACK: Clarify the comparison.",
+        "VERDICT: APPROVE\nFEEDBACK: None",
+    ]
+    report = run()
+    assert report["approved"]
+    assert researcher._throttled_search.call_count == 3
+    coder.call_llm.assert_called_once()
+    assert writer.call_llm.call_count == critic.call_llm.call_count == 2
+    assert "Clarify the comparison" in writer.call_llm.call_args.args[1]
+
+
+def test_reviewer_gets_complete_cited_passages_only(providers):
+    providers.append(dict(title="Other", href="https://example.test/b", body="Unused data."))
+    run()
+    assert "Unused data." in writer.call_llm.call_args.args[1]
+    assert "Unused data." not in critic.call_llm.call_args.args[1]
+    assert providers[0]["body"] in critic.call_llm.call_args.args[1]
+
+
+def test_missing_evidence_adds_one_search_without_replacing_sources(providers):
+    extra = dict(title="Replication", href="https://example.test/new", body="Replication data.")
+    researcher._throttled_search.side_effect = [providers, [extra]]
+    critic.call_llm.side_effect = [
+        "VERDICT: SEARCH\nFEEDBACK: Check replication.",
+        "VERDICT: APPROVE\nFEEDBACK: None",
+    ]
+    report = run()
+    assert researcher._throttled_search.call_count == 2
+    assert researcher._throttled_search.call_args.args[0] == "Compare panel efficiency"
+    assert [s["url"] for s in report["evidence"]] == [providers[0]["href"], extra["href"]]
+    assert "[S2] Replication" in writer.call_llm.call_args.args[1]

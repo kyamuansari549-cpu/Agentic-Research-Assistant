@@ -1,7 +1,7 @@
 """Ask for a bounded data specification. Only application code renders it."""
 
 from app.tools.charts import render_chart
-from app.tools.evidence import source_block
+from app.tools.evidence import NUMBER, source_block
 from app.tools.llm import call_llm
 
 PROMPT = """Select a chart only for directly comparable quantities explicitly present in
@@ -15,9 +15,11 @@ Never invent or extrapolate data. Never write code."""
 def coder_node(state):
     evidence = state.get("evidence", [])
     empty = {"code_used": False, "code_output": None, "chart_path": None}
-    if not evidence:
+    # The renderer needs two measurements. Skip sources with no numeric data.
+    numeric = [s for s in evidence if NUMBER.search(s["passage"])]
+    if sum(len(NUMBER.findall(s["passage"])) for s in numeric) < 2:
         return empty
-    raw = call_llm(PROMPT, state["query"] + "\n" + source_block(evidence))
+    raw = call_llm(PROMPT, state["query"] + "\n" + source_block(numeric))
     chart = render_chart(raw, evidence)
     if not chart:
         return empty

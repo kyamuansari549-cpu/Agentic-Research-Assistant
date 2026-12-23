@@ -13,14 +13,15 @@ Use **View sample report** to try the reader before signing in. The sample uses 
 ```mermaid
 flowchart LR
     P[Plan] --> R[Retrieve in parallel] --> C[Prepare chart data] --> W[Write with source IDs] --> V[Check citations and review]
-    V -->|Revise| R
+    V -->|Revise using existing evidence| W
+    V -->|Missing evidence, one web retry| R
     V -->|Approved| A[Reviewed report]
     V -->|Limit reached| D[Draft with review notes]
 ```
 
 The researcher combines web snippets with paper records from Semantic Scholar, arXiv and OpenAlex. It can locate open copies through Unpaywall. Tavily is optional. When Tavily is unavailable, [DDGS](https://pypi.org/project/ddgs/) searches DuckDuckGo and Wikipedia. The [Tavily search API](https://docs.tavily.com/documentation/api-reference/endpoint/search) also supports the optional web-match tool.
 
-The writer cites passages by ID. The application supplies the links. Checks flag unknown IDs, uncited lines and numbers absent from cited passages. A model reviews each draft against those passages. A rejected draft keeps the feedback after the revision limit. Even approved reports can contain errors. Check important claims against the original sources.
+The writer synthesizes retrieved passages directly and cites them by ID. A revision reuses those passages. If the reviewer flags missing evidence, web-enabled research can run one additional search with the original question. Expand Research method on a new report for per-step timings. The live timer includes queue time and the footer measures backend processing. The application supplies the links. Checks flag unknown IDs, uncited lines and numbers absent from cited passages. A model reviews each draft against those passages. A rejected draft keeps the feedback after the revision limit. Even approved reports can contain errors. Check important claims against the original sources.
 
 The chart agent proposes bounded JSON. A fixed Matplotlib renderer checks labels, values and source IDs before producing a PNG. It cannot execute model-written Python.
 

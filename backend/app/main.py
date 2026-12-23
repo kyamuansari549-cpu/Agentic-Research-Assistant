@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
@@ -222,6 +223,7 @@ def health():
     return {
         "status": "ok" if db_ok else "degraded",
         "database": "ok" if db_ok else "unreachable",
+        "revision": os.getenv("RENDER_GIT_COMMIT", "")[:12] or None,
     }
 
 

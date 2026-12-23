@@ -22,12 +22,17 @@ def public_link(url: str) -> bool:
 
 
 def collect(records):
-    seen, sources = set(), []
+    seen, passages, sources = set(), set(), []
     for record in records:
         url = (record.get("url") or record.get("href") or "").strip()
         text = (record.get("abstract") or record.get("body") or "").strip()
         if not text or not public_link(url) or url in seen:
             continue
+        # Collapse verbatim syndicated snippets, but keep short ambiguous matches.
+        fingerprint = " ".join(text[:1000].split())
+        if len(fingerprint) >= 120 and fingerprint in passages:
+            continue
+        passages.add(fingerprint)
         seen.add(url)
         pdf = record.get("pdf_url") or ""
         sources.append(

@@ -125,6 +125,8 @@ def save(job, events, state="running", result=None):
 
 def describe(node, output):
     message = MESSAGES[node]
+    if node == "researcher":
+        message = f"Retrieved {len(output['evidence'])} source passages"
     if node == "critic":
         if output["review_status"] == "needs_review":
             message = f"Requested a revision (round {output['revision_count']}) — {output['critic_feedback']}"
@@ -139,16 +141,20 @@ async def process(job):
     events = []
     tracker = usage.Usage()
     token = usage.current.set(tracker)
+    stages = []
     options = json.loads(job.get("options") or "{}")
     stream = research_graph.astream({"job_id": job["id"], "query": job["query"], "options": options})
     try:
         while True:
+            started = time.monotonic()
             step = await asyncio.wait_for(anext(stream), timeout=STEP_TIMEOUT)
             for node, output in step.items():
-                events.append(describe(node, output))
+                seconds = round(time.monotonic() - started, 2)
+                stages.append({"agent": node, "seconds": seconds})
+                events.append(dict(describe(node, output), seconds=seconds))
                 if node == "finalize":
                     await asyncio.to_thread(
-                        save, job, events, "done", dict(output, usage=tracker.summary())
+                        save, job, events, "done", dict(output, usage={**tracker.summary(), "stages": stages})
                     )
                     return
                 if not await asyncio.to_thread(save, job, events):
