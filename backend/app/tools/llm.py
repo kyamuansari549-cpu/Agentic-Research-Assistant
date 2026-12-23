@@ -137,6 +137,8 @@ def call_llm(system_prompt: str, user_prompt: str, temperature: float = 0.3) -> 
                 f"{attempt + 1}/{len(_RETRY_DELAYS) + 1}...",
                 flush=True,
             )
+            if tracker := current.get():
+                tracker.retry(wait)
             time.sleep(wait)
         if tracker := current.get():
             tracker.before_call()

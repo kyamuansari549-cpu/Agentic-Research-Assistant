@@ -36,6 +36,10 @@ class AgentState(TypedDict, total=False):
     # critic output / control flow
     critic_feedback: str
     search_needed: bool
+    simple_definition: bool
+    edit_lines: list[int]
+    has_draft: bool
+    repair_failed: bool
     approved: bool
     revision_count: int
 

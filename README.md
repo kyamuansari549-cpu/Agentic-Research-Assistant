@@ -4,7 +4,7 @@ Ask a research question, inspect the passages behind an answer and follow up on 
 
 ![Research workspace with a local sample account](docs/workspace.png)
 
-Open **Deep research** below the question to change modes. Quick runs a single review pass. Deep allows revisions. Academic defaults to papers and asks the writer to discuss study methods. You can select web sources, papers or both and request a brief, report or comparison.
+Open **Deep research** below the question to change modes. Quick checks a single draft. Deep allows revisions. Academic defaults to papers and asks the writer to discuss study methods. You can select web sources, papers or both and request a brief, report or comparison.
 
 Use **View sample report** to try the reader before signing in. The sample uses illustrative data. In a saved report, click a citation to inspect its passage, select text to save a highlight and note, or choose Focus for uninterrupted reading. Highlights and notes are stored with the report in your account.
 
@@ -21,7 +21,9 @@ flowchart LR
 
 The researcher combines web snippets with paper records from Semantic Scholar, arXiv and OpenAlex. It can locate open copies through Unpaywall. Tavily is optional. When Tavily is unavailable, [DDGS](https://pypi.org/project/ddgs/) searches DuckDuckGo and Wikipedia. The [Tavily search API](https://docs.tavily.com/documentation/api-reference/endpoint/search) also supports the optional web-match tool.
 
-The writer synthesizes retrieved passages directly and cites them by ID. A revision reuses those passages. If the reviewer flags missing evidence, web-enabled research can run one additional search with the original question. Expand Research method on a new report for per-step timings. The live timer includes queue time and the footer measures backend processing. The application supplies the links. Checks flag unknown IDs, uncited lines and numbers absent from cited passages. A model reviews each draft against those passages. A rejected draft keeps the feedback after the revision limit. Even approved reports can contain errors. Check important claims against the original sources.
+The writer synthesizes retrieved passages directly and cites them by ID. A revision reuses those passages. If the reviewer flags missing evidence, web-enabled research can run one additional search with the original question. Expand Research method on a new report for per-step timings. The live timer includes queue time and the footer measures backend processing. The application supplies the links. Checks flag unknown IDs, uncited lines and numbers absent from cited passages. For short English definition questions, the planner also assesses risk. A low-risk definition can skip the AI critic only when every claim matches a complete cited sentence and at least two distinct hostnames are cited. The reader labels these results as source matches. Matching text does not prove accuracy, agreement or source independence. Uncertain, academic and comparison drafts go through the critic when evidence is available.
+
+The critic identifies specific lines for correction. The writer returns only those edits or a requested missing claim. The application validates the changes, preserves untouched lines and reviews the revised report. Invalid edits leave the original marked for review. A rejected draft keeps the feedback after the revision limit. Even approved reports can contain errors. Check important claims against the original sources.
 
 The chart agent proposes bounded JSON. A fixed Matplotlib renderer checks labels, values and source IDs before producing a PNG. It cannot execute model-written Python.
 

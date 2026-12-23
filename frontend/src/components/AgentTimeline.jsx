@@ -6,6 +6,7 @@ const AGENT_META = {
   researcher: { label: "RESEARCHER", color: "var(--c-researcher)" },
   coder: { label: "CODER", color: "var(--c-coder)" },
   writer: { label: "WRITER", color: "var(--c-writer)" },
+  validation: { label: "SOURCE CHECK", color: "var(--c-researcher)" },
   critic: { label: "CRITIC", color: "var(--c-critic)" },
   finalize: { label: "FINALIZE", color: "var(--c-finalize)" },
   system: { label: "SYSTEM", color: "var(--c-system)" },

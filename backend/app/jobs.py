@@ -127,7 +127,15 @@ def describe(node, output):
     message = MESSAGES[node]
     if node == "researcher":
         message = f"Retrieved {len(output['evidence'])} source passages"
+    if node == "writer" and output.get("repair_failed"):
+        message = "Kept the original draft because the edits failed validation"
     if node == "critic":
+        if output["review_status"] == "repair_failed":
+            return {"agent": "validation", "status": "completed",
+                    "message": "No edits applied. The original review still stands."}
+        if output["review_status"] == "source_matched":
+            return {"agent": "validation", "status": "completed",
+                    "message": "Matched quoted definitions to sources. AI review skipped."}
         if output["review_status"] == "needs_review":
             message = f"Requested a revision (round {output['revision_count']}) — {output['critic_feedback']}"
         elif not output["approved"]:
@@ -146,12 +154,19 @@ async def process(job):
     stream = research_graph.astream({"job_id": job["id"], "query": job["query"], "options": options})
     try:
         while True:
+            before = tracker.summary()
             started = time.monotonic()
             step = await asyncio.wait_for(anext(stream), timeout=STEP_TIMEOUT)
             for node, output in step.items():
                 seconds = round(time.monotonic() - started, 2)
-                stages.append({"agent": node, "seconds": seconds})
-                events.append(dict(describe(node, output), seconds=seconds))
+                event = describe(node, output)
+                after = tracker.summary()
+                stages.append({
+                    "agent": event["agent"], "seconds": seconds,
+                    "retries": after["retries"] - before["retries"],
+                    "backoff": after["backoff"] - before["backoff"],
+                })
+                events.append(dict(event, seconds=seconds))
                 if node == "finalize":
                     await asyncio.to_thread(
                         save, job, events, "done", dict(output, usage={**tracker.summary(), "stages": stages})

@@ -98,7 +98,7 @@ export default function Composer({
                 <label>Research mode<select value={options.mode} onChange={e => update({mode:e.target.value, scope:e.target.value === "academic" ? "papers" : "all"})}>
                   <option value="quick">Quick</option><option value="deep">Deep research</option><option value="academic">Academic</option>
                 </select></label>
-                <small>{{quick:"One question, one review, under 200 words.", deep:"Multiple angles with review and revision.", academic:"Focus on studies, methods and limitations."}[options.mode]}</small>
+                <small>{{quick:"One question, no revision, under 200 words.", deep:"Multiple angles with review and revision when needed.", academic:"Focus on studies, methods and limitations."}[options.mode]}</small>
                 <label>Sources<select value={options.scope} onChange={e => update({scope:e.target.value})}>
                   <option value="all">Web + papers</option><option value="papers">Papers only</option><option value="web">Web only</option>
                 </select></label>

@@ -130,6 +130,7 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
       return <Tag id={slug}>{children}</Tag>;
     };
   const { review_status: status, critic_feedback: feedback, evidence = [], cited = [], usage } = metadata;
+  const matched = status === "source_matched";
   const approved = status === "approved";
   const destinations = new Set(evidence.map(s => s.url));
   const components = {
@@ -153,7 +154,7 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
   return (
     <div className={focus ? "report-panel reader-focus" : "report-panel"} id="report-print-area">
       <div className="report-panel-head">
-        <p className="eyebrow">{sample ? "Sample report · illustrative data" : approved ? "Reviewed report" : "Research draft"}</p>
+        <p className="eyebrow">{sample ? "Sample report · illustrative data" : matched ? "Source match · AI review skipped" : approved ? "Reviewed report" : "Research draft"}</p>
         {!sample && <div className="reader-actions no-print">
           <button onClick={() => setFocus(!focus)}>{focus ? "Exit focus" : "Focus"}</button>
           <button onClick={copyReport}>Copy</button>
@@ -163,7 +164,7 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
       </div>
       <div className="reading-info">{Math.max(1, Math.ceil(report.split(/\s+/).length / 220))} min read · {evidence.length} source{evidence.length === 1 ? "" : "s"}</div>
       {message && <p role="status">{message}</p>}
-      {!approved && !sample && (
+      {!approved && !matched && !sample && (
         <div className="review-warning" role="status">
           <strong>{status ? "Needs review" : "Review status unavailable"}</strong>
           <p>{feedback || "This report predates saved review results. Check its sources before relying on it."}</p>
@@ -218,12 +219,17 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
         <summary>Research method</summary>
         <p>Mode · {options.mode} · {options.format}</p>
         <p>Sources · {{all:"Web and research papers",papers:"Research papers only",web:"Web only"}[options.scope]}</p>
-        <p>Review passes · {(metadata.revision_count || 0) + 1}</p>
+        {matched ? <p>Quoted definitions matched passages on multiple websites. This check does not establish accuracy or agreement.</p>
+          : <p>Review passes · {(metadata.revision_count || 0) + (status === "repair_failed" ? 0 : 1)}</p>}
         {usage?.stages?.length > 0 && <details>
           <summary>Processing time by step</summary>
-          {usage.stages.map((step, index) => <p key={index}>{step.agent} · {step.seconds}s</p>)}
+          {usage.retries != null && <p>Model retries · {usage.retries} · Retry delays · {usage.backoff}s</p>}
+          {usage.stages.map((step, index) => <p key={index}>
+            {step.agent} · {step.seconds}s
+            {step.retries > 0 && <small> · {step.retries} retries · {step.backoff}s delay</small>}
+          </p>)}
         </details>}
-        <p>The reviewer checks the draft against retrieved passages. Check the original sources before using important claims.</p>
+        <p>Check the original sources before using important claims.</p>
       </details>}
       {evidence.length > 0 && <section className="sources">
         <h3>Source passages</h3>

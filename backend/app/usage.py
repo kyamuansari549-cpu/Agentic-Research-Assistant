@@ -27,6 +27,11 @@ class Usage:
             if self.counts["total"] >= settings.max_job_tokens:
                 raise BudgetReached("Research reached the configured token budget.")
 
+    def retry(self, delay):
+        with self.lock:
+            self.counts["retries"] += 1
+            self.counts["backoff"] += delay
+
     def record(self, provider, tokens_in, tokens_out):
         with self.lock:
             self.incomplete |= tokens_in is None or tokens_out is None
@@ -49,6 +54,8 @@ class Usage:
                             cost += self.counts[provider + suffix] * price / 1_000_000
             return {
                 "seconds": round(monotonic() - self.started, 2),
+                "retries": self.counts["retries"],
+                "backoff": self.counts["backoff"],
                 "calls": self.counts["groq"] + self.counts["gemini"],
                 "tokens": self.counts["total"] if not self.incomplete else None,
                 "estimated_usd": round(cost, 6) if priced and self.counts["total"] else None,

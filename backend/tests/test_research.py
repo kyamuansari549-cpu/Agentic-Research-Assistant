@@ -50,7 +50,7 @@ def test_no_sources_no_approval(providers):
 
 
 def test_revision_can_fix_invalid_source(providers):
-    writer.call_llm.side_effect = ["A bad reference [S4]", "The panels reached 22% [S1]"]
+    writer.call_llm.side_effect = ["A bad reference [S4]", '{"1":"The panels reached 22% [S1]"}']
     report = run()
     assert report["approved"] and report["revision_count"] == 1
     researcher._throttled_search.assert_called_once()
@@ -61,7 +61,10 @@ def test_revision_can_fix_invalid_source(providers):
 def test_full_job_persists_feedback_and_replays_without_new_calls(providers, user):
     u, headers = user
     critic.call_llm.return_value = "VERDICT: REVISE\nFEEDBACK: Missing comparison."
-    writer.call_llm.return_value = "Missing [example](https://invented.test/paper) [S2]"
+    writer.call_llm.side_effect = [
+        "Missing [example](https://invented.test/paper) [S2]",
+        '{"1":"The panels reached 22% [S1]"}',
+    ]
     with TestClient(app) as api:
         job = api.post("/api/research", json={"query": "Compare"}, headers=headers).json()["job_id"]
         endpoint = f"/api/research/{job}/stream"
@@ -142,6 +145,7 @@ def test_model_fallback_and_tracker(monkeypatch):
     try:
         assert llm.call_llm("system", "input") == "answer"
         stats = usage.current.get().summary()
+        assert stats["retries"] == 1 and stats["backoff"] == 0
         assert stats["tokens"] == 60 and stats["estimated_usd"] == 0.00008
         usage.current.get().record("groq", settings.max_job_tokens, 0)
         with pytest.raises(usage.BudgetReached):
@@ -184,8 +188,12 @@ def test_deep_revision_reuses_passages_and_chart(providers):
     from app.agents import coder, planner
 
     planner.call_llm.return_value = '["first", "second", "third"]'
+    writer.call_llm.side_effect = [
+        "First panel reached 18% [S1]\nSecond was higher [S1]",
+        '{"2":"Second panel reached 22% [S1]"}',
+    ]
     critic.call_llm.side_effect = [
-        "VERDICT: REVISE\nFEEDBACK: Clarify the comparison.",
+        "VERDICT: REVISE\nLINES: 2\nFEEDBACK: Clarify the comparison.",
         "VERDICT: APPROVE\nFEEDBACK: None",
     ]
     report = run()
@@ -193,6 +201,7 @@ def test_deep_revision_reuses_passages_and_chart(providers):
     assert researcher._throttled_search.call_count == 3
     coder.call_llm.assert_called_once()
     assert writer.call_llm.call_count == critic.call_llm.call_count == 2
+    assert report["draft_report"] == "First panel reached 18% [S1]\nSecond panel reached 22% [S1]"
     assert "Clarify the comparison" in writer.call_llm.call_args.args[1]
 
 
@@ -205,14 +214,68 @@ def test_reviewer_gets_complete_cited_passages_only(providers):
 
 
 def test_missing_evidence_adds_one_search_without_replacing_sources(providers):
+    writer.call_llm.side_effect = ["Original [S1]", '{"0":"Replication data. [S2]"}']
     extra = dict(title="Replication", href="https://example.test/new", body="Replication data.")
     researcher._throttled_search.side_effect = [providers, [extra]]
     critic.call_llm.side_effect = [
-        "VERDICT: SEARCH\nFEEDBACK: Check replication.",
+        "VERDICT: SEARCH\nLINES: 0\nFEEDBACK: Check replication.",
         "VERDICT: APPROVE\nFEEDBACK: None",
     ]
     report = run()
     assert researcher._throttled_search.call_count == 2
     assert researcher._throttled_search.call_args.args[0] == "Compare panel efficiency"
     assert [s["url"] for s in report["evidence"]] == [providers[0]["href"], extra["href"]]
+    assert report["draft_report"] == "Original [S1]\nReplication data. [S2]"
     assert "[S2] Replication" in writer.call_llm.call_args.args[1]
+
+
+@pytest.mark.parametrize(
+    "mode,topic,paraphrase,skip",
+    [
+        ("deep", "rain", False, True),
+        ("quick", "rain", False, True),
+        ("academic", "rain", False, False),
+        ("deep", "rain", True, False),
+        ("quick", "medicine", False, False),
+        ("deep", "investment", False, False),
+        ("deep", "law", False, False),
+    ],
+)
+def test_definition_review_routing(providers, mode, topic, paraphrase, skip):
+    from app.agents import planner
+
+    planner.call_llm.return_value = '{"low_risk_definition":true,"queries":["definition"]}'
+    first = f"{topic} is a familiar term."
+    second = f"{topic} is a common word."
+    providers[0]["body"] = first
+    providers.append(dict(title="Definition", href="https://other.test/a", body=second))
+    if paraphrase:
+        second = "rain refers to precipitation."
+    writer.call_llm.return_value = f"{first} [S1]\n{second} [S2]"
+    report = research_graph.invoke(
+        {"job_id": "test", "query": f"What is {topic}?", "options": {"mode": mode}}
+    )
+    assert (report["review_status"] == "source_matched") is skip
+    assert critic.call_llm.call_count == int(not skip)
+    assert report["approved"] is not skip
+
+
+@pytest.mark.parametrize(
+    "edits",
+    [
+        '{"1":"Unrequested modification [S1]"}',
+        '{"2":"Made up 99% [S1]"}',
+        '{"2":"Unregistered source [S22]"}',
+        "Not JSON",
+    ],
+)
+def test_invalid_edits_preserve_original_review(providers, edits):
+    original = "First panel reached 18% [S1]\nSecond was higher [S1]"
+    writer.call_llm.side_effect = [original, edits]
+    critic.call_llm.return_value = "VERDICT: REVISE\nLINES: 2\nFEEDBACK: Give exact figures."
+    report = run()
+    assert report["review_status"] == "repair_failed"
+    assert not report["approved"]
+    assert report["draft_report"] == original
+    assert "Give exact figures" in report["critic_feedback"]
+    critic.call_llm.assert_called_once()
