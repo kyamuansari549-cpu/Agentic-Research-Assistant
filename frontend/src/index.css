@@ -800,14 +800,27 @@ textarea, input, select { font-family: var(--font); }
    CONVERSATION — active research view
    ═══════════════════════════════════════════════════ */
 .convo {
+  --chat-gutter: max(1.25rem, (100% - 740px) / 2);
   flex: 1;
-  width: 100%;
-  max-width: 780px;
-  margin: 0 auto;
-  padding: 2rem 1.25rem 2.5rem;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.convo-messages {
+  flex: 1;
+  min-height: 0;
+  padding: 2rem var(--chat-gutter) 1.25rem;
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+}
+.convo-messages > * { flex-shrink: 0; }
+@media screen {
+  .main-content:has(> .convo) {
+    height: 100vh;
+    height: 100dvh;
+  }
+  .convo-messages { overflow-y: auto; }
 }
 .convo-query-card {
   align-self: flex-end;
@@ -839,7 +852,10 @@ textarea, input, select { font-family: var(--font); }
   display: block;
   margin-bottom: 0.7rem;
 }
-.convo-composer { margin-top: 0.25rem; }
+.convo-composer {
+  flex: none;
+  padding: 4px var(--chat-gutter) max(16px, env(safe-area-inset-bottom));
+}
 .followup-q {
   font-weight: 600;
   color: var(--text);

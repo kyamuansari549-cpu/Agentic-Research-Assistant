@@ -196,6 +196,13 @@ function Workspace({ reset }) {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef(null);
   const closeStreamRef = useRef(null);
+  const messagesRef = useRef(null);
+
+  useEffect(() => {
+    const pane = messagesRef.current;
+    if (!pane) return;
+    pane.scrollTop = followUps.length ? pane.scrollHeight : 0;
+  }, [followUps, submittedQuery]);
 
   /* Dark / light theme: attribute on <html> + a short cross-fade window */
   useEffect(() => {
@@ -620,86 +627,86 @@ function Workspace({ reset }) {
           hasStarted ? (
             /* ── Active conversation ── */
             <motion.div key="convo" className="convo" {...viewMotion}>
-              <Rise className="convo-query-card">{submittedQuery}</Rise>
+              <div className="convo-messages" ref={messagesRef}>
+                <Rise className="convo-query-card">{submittedQuery}</Rise>
 
-              <Rise className="convo-block activity-block" delay={0.05}>
-                <button
-                  type="button"
-                  className="activity-toggle"
-                  onClick={() => setActivityOpen((o) => !o)}
-                  aria-expanded={activityOpen}
-                  aria-label={activityOpen ? "Collapse agent activity" : "Expand agent activity"}
-                >
-                  <span className="activity-toggle-label">Agent activity</span>
-                  <span className="activity-summary">
-                    {steps.length === 0 ? (
-                      isRunning ? "Starting…" : "No activity yet"
-                    ) : isRunning ? (
-                      <>
-                        <span className="live-dot" aria-hidden="true" />
-                        {steps[steps.length - 1].message}
-                      </>
-                    ) : (
-                      `${steps.length} step${steps.length === 1 ? "" : "s"}`
-                    )}
-                  </span>
-                  <span
-                    className={`activity-chevron${activityOpen ? " open" : ""}`}
-                    aria-hidden="true"
+                <Rise className="convo-block activity-block" delay={0.05}>
+                  <button
+                    type="button"
+                    className="activity-toggle"
+                    onClick={() => setActivityOpen((o) => !o)}
+                    aria-expanded={activityOpen}
+                    aria-label={activityOpen ? "Collapse agent activity" : "Expand agent activity"}
                   >
-                    <ChevronUpIcon />
-                  </span>
-                </button>
-                <AnimatePresence initial={false}>
-                  {activityOpen && (
-                    <motion.div
-                      key="activity-body"
-                      className="activity-body"
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: "auto", opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.22, ease: EASE }}
+                    <span className="activity-toggle-label">Agent activity</span>
+                    <span className="activity-summary">
+                      {steps.length === 0 ? (
+                        isRunning ? "Starting…" : "No activity yet"
+                      ) : isRunning ? (
+                        <>
+                          <span className="live-dot" aria-hidden="true" />
+                          {steps[steps.length - 1].message}
+                        </>
+                      ) : (
+                        `${steps.length} step${steps.length === 1 ? "" : "s"}`
+                      )}
+                    </span>
+                    <span
+                      className={`activity-chevron${activityOpen ? " open" : ""}`}
+                      aria-hidden="true"
                     >
-                      <AgentTimeline steps={steps} isRunning={isRunning} />
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                      <ChevronUpIcon />
+                    </span>
+                  </button>
+                  <AnimatePresence initial={false}>
+                    {activityOpen && (
+                      <motion.div
+                        key="activity-body"
+                        className="activity-body"
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: "auto", opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.22, ease: EASE }}
+                      >
+                        <AgentTimeline steps={steps} isRunning={isRunning} />
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </Rise>
+
+                {report && (
+                  <Rise className="convo-block" delay={0.1}>
+                    <ReportView key={activeReportId} reportId={activeReportId} report={report} metadata={metadata} chartPath={chartPath} />
+                  </Rise>
+                )}
+
+                {followUps.length > 0 && (
+                  <Rise className="convo-block" delay={0.12}>
+                    <div className="eyebrow">Follow-up</div>
+                    {followUps.map((turn, i) => (
+                      <div key={i} className={turn.role === "user" ? "followup-q" : "followup-a markdown-body"}>
+                        {turn.content}
+                      </div>
+                    ))}
+                    {followUpLoading && <div className="followup-a">Thinking…</div>}
+                  </Rise>
+                )}
+              </div>
+
+              <Rise className="convo-composer" delay={0.15}>
+                <Composer
+                  query={query}
+                  setQuery={setQuery}
+                  options={options} setOptions={setOptions} attach={attach}
+                  followUp={!!(report && activeReportId)}
+                  onSubmit={report && activeReportId ? handleFollowUp : handleSubmit}
+                  onStop={handleStop}
+                  isRunning={isRunning || followUpLoading}
+                  placeholder={report && activeReportId
+                    ? "Ask a follow-up about this report…"
+                    : "Ask a research question…"}
+                />
               </Rise>
-
-              {report && (
-                <Rise className="convo-block" delay={0.1}>
-                  <ReportView key={activeReportId} reportId={activeReportId} report={report} metadata={metadata} chartPath={chartPath} />
-                </Rise>
-              )}
-
-              {followUps.length > 0 && (
-                <Rise className="convo-block" delay={0.12}>
-                  <div className="eyebrow">Follow-up</div>
-                  {followUps.map((turn, i) => (
-                    <div key={i} className={turn.role === "user" ? "followup-q" : "followup-a markdown-body"}>
-                      {turn.content}
-                    </div>
-                  ))}
-                  {followUpLoading && <div className="followup-a">Thinking…</div>}
-                </Rise>
-              )}
-
-              {(
-                <Rise className="convo-composer" delay={0.15}>
-                  <Composer
-                    query={query}
-                    setQuery={setQuery}
-                    options={options} setOptions={setOptions} attach={attach}
-                    followUp={!!(report && activeReportId)}
-                    onSubmit={report && activeReportId ? handleFollowUp : handleSubmit}
-                    onStop={handleStop}
-                    isRunning={isRunning || followUpLoading}
-                    placeholder={report && activeReportId
-                      ? "Ask a follow-up about this report…"
-                      : "Ask a research question…"}
-                  />
-                </Rise>
-              )}
             </motion.div>
           ) : (
             /* ── Idle hero: staggered entrance ── */

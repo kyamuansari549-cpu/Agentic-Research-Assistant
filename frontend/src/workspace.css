@@ -44,7 +44,7 @@
 .options-anchor {position:relative;}
 .research-options { position:absolute; top:calc(100% + 8px); left:-42px; width:min(305px,82vw); z-index:10;
   padding:16px; background:var(--bg-2);border:1px solid var(--border-2);border-radius:16px;box-shadow:0 15px 44px #0004;}
-.convo .research-options {top:auto;bottom:calc(100% + 8px);}
+.convo .research-options {top:auto;bottom:calc(100% + 8px);max-height:calc(100dvh - 145px);overflow-y:auto;}
 .research-options label {justify-content:space-between; margin:8px 0; color:var(--text);}
 .research-options select,.research-options button {background:var(--bg-3);color:var(--text);border:1px solid var(--border-2);border-radius:8px;padding:9px;font-size:13px}
 .research-options small { font-size:12px;display:block; margin:6px 0 14px; }
@@ -96,7 +96,7 @@ mark {background:#eac35655;color:inherit;}
 @media screen {
   .shell:has(.reader-focus) :is(.sidebar,.mobile-header,.reopen-btn,.convo-query-card,.activity-block,.convo-composer,.followup-q,.followup-a) {display:none}
   .shell:has(.reader-focus) .main-content {margin:0;padding:0;}
-  .convo:has(.reader-focus) {max-width:900px}
+  .convo:has(.reader-focus) {--chat-gutter:max(12px, (100% - 860px) / 2)}
   .reader-focus .markdown-body {font-size:18px}
   .reader-focus .report-panel-head {position:sticky;top:0;background:var(--bg-2);z-index:5;padding:12px 0;}
 }
@@ -112,7 +112,9 @@ mark {background:#eac35655;color:inherit;}
   .idea {font-size:14px; padding:11px 3px;gap:10px;}
   .hero-links {gap:15px; font-size:12px;flex-wrap:wrap;margin-top:16px;}
   .preview-body {padding:42px 18px 22px;}
-  .convo {padding:16px 12px;}
+  .convo {--chat-gutter:12px;}
+  .convo-messages {padding-block:16px;}
+  .convo-composer {padding-bottom:max(10px,env(safe-area-inset-bottom));}
   .report-toc {gap:5px;}
   .source-ref,.sources details,.markdown-body :is(h1,h2) {scroll-margin-top:70px}
 }

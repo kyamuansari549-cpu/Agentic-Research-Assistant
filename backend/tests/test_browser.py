@@ -98,13 +98,26 @@ def test_workspace(user, providers, monkeypatch, tmp_path):
         original = planner.call_llm.return_value
 
         def slow_plan(*args):
-            time.sleep(0.7)
+            time.sleep(2.5)
             return original
 
         planner.call_llm.side_effect = slow_plan
         page.locator("textarea").fill("What did the solar panel comparison find?")
         page.locator(".composer textarea").press("Enter")
         page.wait_for_function("Object.keys(sessionStorage).some(k => k.startsWith('job-'))")
+        page.wait_for_selector(".convo-composer .stop-btn")
+        page.wait_for_timeout(450)
+
+        def check_dock():
+            box = page.locator(".convo-composer .composer").bounding_box()
+            assert 0 <= page.viewport_size["height"] - box["y"] - box["height"] <= 20
+            pane = page.locator(".convo-messages").bounding_box()
+            assert pane["y"] + pane["height"] <= box["y"]
+
+        check_dock()
+        page.set_viewport_size({"width": 390, "height": 844})
+        check_dock()
+        page.set_viewport_size({"width": 1360, "height": 830})
         page.reload()
         page.wait_for_selector(".review-warning")
         assert planner.call_llm.call_count == 1
@@ -115,6 +128,9 @@ def test_workspace(user, providers, monkeypatch, tmp_path):
         page.locator(".sources summary").click()
         expect(page.locator(".sources details p")).to_contain_text("22%")
         snapshot("review")
+        check_dock()
+        page.locator(".convo-messages").evaluate("el => el.scrollTop = 0")
+        check_dock()
         page.get_by_role("button", name="Focus", exact=True).click()
         page.keyboard.press("Escape")
         page.locator(".markdown-body p").first.evaluate("""p => {
