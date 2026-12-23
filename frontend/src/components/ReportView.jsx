@@ -129,16 +129,15 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
       const slug = slugify(extractText(children), headingSeen);
       return <Tag id={slug}>{children}</Tag>;
     };
-  const { review_status: status, critic_feedback: feedback, evidence = [], cited = [], usage } = metadata;
+  const { review_status: status, critic_feedback: feedback, evidence = [], cited = [], usage, retrieval_metrics: metrics, coverage, quality } = metadata;
   const matched = status === "source_matched";
   const approved = status === "approved";
   const destinations = new Set(evidence.map(s => s.url));
   const components = {
     img: () => null,
     a: ({ href, children }) => {
-      if (!href || (status && !destinations.has(href))) return <span>{children}</span>;
+      if (!href || !destinations.has(href)) return <span>{children}</span>;
       const source = evidence.find(s => s.url === href);
-      if (!source) return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
       return <a className="source-ref" href={href} title={source.title + " — " + source.passage}
         onClick={e => {
           if (e.ctrlKey || e.metaKey) return;
@@ -166,7 +165,7 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
       {message && <p role="status">{message}</p>}
       {!approved && !matched && !sample && (
         <div className="review-warning" role="status">
-          <strong>{status ? "Needs review" : "Review status unavailable"}</strong>
+          <strong>{status === "insufficient_evidence" ? "Insufficient evidence" : status ? "Needs review" : "Review status unavailable"}</strong>
           <p>{feedback || "This report predates saved review results. Check its sources before relying on it."}</p>
           {status === "revision_limit_reached" && <small>Revision limit reached</small>}
         </div>
@@ -221,6 +220,9 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
         <p>Sources · {{all:"Web and research papers",papers:"Research papers only",web:"Web only"}[options.scope]}</p>
         {matched ? <p>Quoted definitions matched passages on multiple websites. This check does not establish accuracy or agreement.</p>
           : <p>Review passes · {(metadata.revision_count || 0) + (status === "repair_failed" ? 0 : 1)}</p>}
+        {metrics && <p>Evidence · {metrics.accepted ?? evidence.length} accepted · {metrics.rejected_irrelevant ?? 0} irrelevant rejected · {metrics.duplicates_removed ?? 0} duplicates removed · {metrics.domains ?? new Set(evidence.map(s => s.domain).filter(Boolean)).size} domains</p>}
+        {coverage?.overall_coverage && <p>Coverage · {coverage.overall_coverage}{coverage.missing_angles?.length ? ` · Missing: ${coverage.missing_angles.join("; ")}` : ""}</p>}
+        {quality?.claims != null && <p>Claims checked · {quality.claims} · Citation issues · {quality.citation_issues ?? 0}</p>}
         {usage?.stages?.length > 0 && <details>
           <summary>Processing time by step</summary>
           {usage.retries != null && <p>Model retries · {usage.retries} · Retry delays · {usage.backoff}s</p>}

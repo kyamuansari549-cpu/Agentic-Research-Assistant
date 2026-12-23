@@ -7,20 +7,33 @@ from app.agents.planner import planner_node
 from app.agents.researcher import researcher_node
 from app.agents.writer import writer_node
 from app.state import AgentState
-from app.tools.evidence import render_citations
+from app.tools.evidence import check_draft, render_citations
 
 
 def finalize_node(state: AgentState) -> dict:
+    draft, final_issues, cited = check_draft(
+        state["draft_report"], state.get("evidence", [])
+    )
+    status = state["review_status"]
+    feedback = state["critic_feedback"]
+    if final_issues and status == "approved":
+        status = "citation_validation_failed"
+        feedback = " ".join([feedback, *final_issues]).strip()
     return {
         "options": state.get("options", {}),
         "chart_summary": state.get("code_output") if state.get("chart_path") else None,
-        "final_report": render_citations(state["draft_report"], state["evidence"]),
+        "final_report": render_citations(draft, state.get("evidence", [])),
         "chart_path": state.get("chart_path"),
-        "review_status": state["review_status"],
-        "critic_feedback": state["critic_feedback"],
-        "evidence": state["evidence"],
-        "cited": state["cited"],
+        "review_status": status,
+        "approved": status == "approved",
+        "critic_feedback": feedback,
+        "evidence": state.get("evidence", []),
+        "cited": cited,
         "revision_count": state["revision_count"],
+        "retrieval_metrics": state.get("retrieval_metrics", {}),
+        "coverage": state.get("coverage", {}),
+        "quality": state.get("quality", {}),
+        "plan": state.get("plan", {}),
     }
 
 

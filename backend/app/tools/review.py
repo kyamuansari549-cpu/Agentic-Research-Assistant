@@ -42,6 +42,7 @@ def direct_definition(state):
     if not 1 <= len(lines) <= 3:
         return False
     hosts = set()
+    fingerprints = set()
     for line in lines:
         claim = CITATION.sub("", line).strip().strip('"“”')
         ids = CITATION.findall(line)
@@ -62,7 +63,9 @@ def direct_definition(state):
             if claim not in sentences or not claim.endswith("."):
                 return False
             hosts.add(urlsplit(source["url"]).hostname.removeprefix("www."))
-    return len(hosts) >= 2
+            fingerprints.add(" ".join(claim.casefold().split()))
+    # Identical copied definitions are not independent confirmation.
+    return len(hosts) >= 2 and len(fingerprints) >= 2
 
 
 def numbered(text):
