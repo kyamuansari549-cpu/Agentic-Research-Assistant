@@ -279,3 +279,33 @@ def test_invalid_edits_preserve_original_review(providers, edits):
     assert report["draft_report"] == original
     assert "Give exact figures" in report["critic_feedback"]
     critic.call_llm.assert_called_once()
+
+
+def test_ozone_explanation_does_not_request_chart(providers):
+    from app.agents import coder
+
+    report = research_graph.invoke({"job_id": "test", "query": "How does pollution affect ozone?"})
+    assert report["chart_path"] is None
+    coder.call_llm.assert_not_called()
+
+
+def test_targeted_edit_keeps_cited_passage_and_omits_other_lines(providers):
+    providers.extend(
+        {"title": str(i), "href": f"https://example.test/{i}", "body": f"Observation {i}."}
+        for i in range(2, 10)
+    )
+    writer.call_llm.side_effect = [
+        "Original sentence [S1]\nLast observation [S9]",
+        '{"edits":{"2":"Observation 9. [S9]"}}',
+    ]
+    critic.call_llm.side_effect = [
+        "VERDICT: REVISE\nLINES: 2\nFEEDBACK: Clarify.",
+        "VERDICT: APPROVE\nLINES: None\nFEEDBACK: None",
+    ]
+    report = run()
+    repair_prompt = writer.call_llm.call_args.args[1]
+    assert "Original sentence" not in repair_prompt
+    assert "Observation 9." in repair_prompt
+    assert "Observation 8." not in repair_prompt
+    assert report["draft_report"] == "Original sentence [S1]\nObservation 9. [S9]"
+    assert report["approved"]

@@ -85,9 +85,9 @@ def _call_groq_once(system_prompt: str, user_prompt: str, temperature: float) ->
         raise RuntimeError(f"Groq request failed (HTTP {exc.status_code}).") from exc
 
 
-def _call_gemini_once(system_prompt: str, user_prompt: str, temperature: float) -> str:
+def _call_gemini_once(system_prompt: str, user_prompt: str, temperature: float, model=None) -> str:
     """Single Gemini attempt via generateContent REST. 429/503 -> transient."""
-    url = GEMINI_URL_TEMPLATE.format(model=settings.gemini_model)
+    url = GEMINI_URL_TEMPLATE.format(model=model or settings.gemini_model)
     headers = {"x-goog-api-key": settings.google_api_key}
     body = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
@@ -103,9 +103,7 @@ def _call_gemini_once(system_prompt: str, user_prompt: str, temperature: float) 
     if resp.status_code in _TRANSIENT_CODES:
         raise _TransientLLMError("gemini", resp.status_code, _retry_after(resp.headers))
     if resp.status_code != 200:
-        # Non-transient (bad key, retired model, bad request): fail fast so
-        # the real cause surfaces instead of being retried blindly.
-        raise RuntimeError(f"Gemini request failed (HTTP {resp.status_code}).")
+        raise _TransientLLMError("gemini", resp.status_code)
     try:
         data = resp.json()
         if tracker := current.get():
@@ -114,8 +112,10 @@ def _call_gemini_once(system_prompt: str, user_prompt: str, temperature: float) 
             total = meta.get("totalTokenCount")
             tracker.record("gemini", inputs, total - inputs if total and inputs else None)
         text = data["candidates"][0]["content"]["parts"][0]["text"]
-    except (KeyError, IndexError, ValueError) as exc:
-        raise RuntimeError("Gemini returned an unexpected response.") from exc
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Empty response")
+    except (KeyError, IndexError, ValueError, TypeError, AttributeError) as exc:
+        raise _TransientLLMError("gemini", "invalid response") from exc
     return text.strip()
 
 
@@ -123,14 +123,22 @@ def _fallback_ready() -> bool:
     return bool(settings.llm_fallback_enabled and settings.google_api_key)
 
 
-def call_llm(system_prompt: str, user_prompt: str, temperature: float = 0.3) -> str:
+def call_llm(
+    system_prompt: str, user_prompt: str, temperature: float = 0.3, *, task="default"
+) -> str:
     if _groq_client is None:
         raise RuntimeError(
             "GROQ_API_KEY is not set. Copy backend/.env.example to backend/.env "
             "and add your key from https://console.groq.com"
         )
 
-    providers = ["groq"] + (["gemini"] if _fallback_ready() else [])
+    helper = settings.gemini_helper_model.strip()
+    providers = ["groq"]
+    if _fallback_ready():
+        providers.append("gemini")
+        if helper and task in {"planner", "papers", "chart", "repair"}:
+            providers.reverse()
+    gemini_model = (helper if task != "default" else "") or settings.gemini_model
     tracker = current.get()
     # Each report has its own Usage, including the paper relevance worker.
     available = tracker.available_at if tracker else {}
@@ -140,7 +148,7 @@ def call_llm(system_prompt: str, user_prompt: str, temperature: float = 0.3) -> 
         if tracker:
             tracker.before_call()
         now = time.monotonic()
-        # Groq wins ties. A slow fallback may already have consumed Groq's wait.
+        # The task default wins ties. A slow fallback may already have consumed Groq's wait.
         provider = min(providers, key=lambda name: max(now, available.get(name, 0)))
         wait = max(0, available.get(provider, 0) - now)
         if now + wait >= deadline:
@@ -152,8 +160,10 @@ def call_llm(system_prompt: str, user_prompt: str, temperature: float = 0.3) -> 
         started = time.monotonic()
         result = "failed"
         try:
-            call = _call_groq_once if provider == "groq" else _call_gemini_once
-            answer = call(system_prompt, user_prompt, temperature)
+            if provider == "groq":
+                answer = _call_groq_once(system_prompt, user_prompt, temperature)
+            else:
+                answer = _call_gemini_once(system_prompt, user_prompt, temperature, gemini_model)
             result = "ok"
             return answer
         except _TransientLLMError as exc:
@@ -167,7 +177,8 @@ def call_llm(system_prompt: str, user_prompt: str, temperature: float = 0.3) -> 
         finally:
             seconds = time.monotonic() - started
             if tracker:
-                tracker.record_attempt(provider, result, seconds)
+                model = settings.groq_model if provider == "groq" else gemini_model
+                tracker.record_attempt(provider, result, seconds, model)
             print(f"[llm] {provider} {result} after {seconds:.2f}s", flush=True)
 
     raise RuntimeError("No model provider available within the retry budget.") from last_exc

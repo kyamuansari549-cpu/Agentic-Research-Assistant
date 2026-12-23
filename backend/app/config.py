@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     # Same Google AI Studio key as embeddings (DocQA); NOT the OAuth client id/secret.
     google_api_key: str = ""  # optional -- enables Gemini fallback when Groq rate-limits
     gemini_model: str = "gemini-3.6-flash"  # override with GEMINI_MODEL if Google retires it again
+    gemini_helper_model: str = "gemini-3.5-flash-lite"
     llm_fallback_enabled: bool = True  # set false to keep legacy Groq-only long backoff
     max_revision_cycles: int = Field(1, ge=0, le=4)
     max_subtasks: int = Field(3, ge=1, le=5)

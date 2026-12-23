@@ -40,6 +40,7 @@ class AgentState(TypedDict, total=False):
     edit_lines: list[int]
     has_draft: bool
     repair_failed: bool
+    repair_reason: str
     approved: bool
     revision_count: int
 

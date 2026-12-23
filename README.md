@@ -103,6 +103,10 @@ To include the browser test, set `$env:RUN_BROWSER="1"` in PowerShell or `export
 
 Under Research method, new reports show each model attempt's provider, outcome and duration separately from retry delays. A Gemini timeout or temporary server failure pauses Gemini for 120 seconds within that report. Rate limits respect Retry-After when available. The scheduler uses the first available provider and stops scheduling retries after 100 seconds per model call.
 
+When Google access and fallback are enabled, research planning, paper selection, chart extraction and line edits prefer GEMINI_HELPER_MODEL (default gemini-3.5-flash-lite). Writing and verification prefer Groq. Set the helper variable to an empty string for Groq-first routing everywhere. Provider pricing settings are per provider, so estimates for multiple models may differ from billing.
+
+For a separate local prototype test, run python -m evaluation.nvidia from backend in an interactive terminal. It reads NVIDIA_API_KEY from the process environment or prompts without echoing. It sends one fixed route comparison to NVIDIA and reports latency and citation format checks. Use --model to select another available model. This does not measure full report latency or factual accuracy. The deployed app does not use NVIDIA.
+
 The offline evaluation tests eight pairs of hand-written examples. For an optional metered experiment, run `python -m evaluation.run --compare-live comparison.json` with Groq configured. This compares a single writer call against the full workflow on the same fixed evidence. The JSON includes drafts, citation issues, latency, usage and available cost estimates. Check claims against the passages manually. This dataset cannot measure live search quality.
 
 ## Deployment and upgrades

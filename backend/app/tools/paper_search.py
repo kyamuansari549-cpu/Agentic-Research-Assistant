@@ -317,7 +317,7 @@ def filter_relevant_papers(query: str, papers: list[dict], max_keep: int = 6) ->
             "only the year matches. "
             "Reply with ONLY the relevant paper numbers, comma-separated "
             f"(e.g. '1,3,5'), at most {max_keep}. If none are relevant, reply 'NONE'.",
-            temperature=0.0,
+            temperature=0.0, task="papers",
         )
     except Exception as exc:  # noqa: BLE001 -- LLM down: don't break research
         print(f"[paper_search] relevance filter failed: {type(exc).__name__}", flush=True)

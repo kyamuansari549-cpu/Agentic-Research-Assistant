@@ -24,9 +24,16 @@ class Usage:
     available_at: dict[str, float] = field(default_factory=dict)
     attempts: list[dict] = field(default_factory=list)
 
-    def record_attempt(self, provider, result, seconds):
+    def record_attempt(self, provider, result, seconds, model):
         with self.lock:
-            self.attempts.append({"provider": provider, "result": result, "seconds": round(seconds, 2)})
+            self.attempts.append(
+                {
+                    "provider": provider,
+                    "model": model,
+                    "result": result,
+                    "seconds": round(seconds, 2),
+                }
+            )
 
     def before_call(self):
         with self.lock:

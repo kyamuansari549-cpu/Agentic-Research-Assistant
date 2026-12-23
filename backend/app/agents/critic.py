@@ -36,7 +36,9 @@ def critic_node(state):
             "approved": False,
             "revision_count": count,
             "critic_feedback": state.get("critic_feedback", "")
-            + " Edits could not be applied safely. Original draft retained.",
+            + " "
+            + state.get("repair_reason", "")
+            + " Original draft retained.",
             "search_needed": False,
             "edit_lines": [],
         }
@@ -52,6 +54,7 @@ def critic_node(state):
             SYSTEM_PROMPT,
             f"Question\n{state['query']}\nDraft\n{numbered(state['draft_report'])}\n"
             f"Passages\n{source_block(passages)}",
+            task="critic",
         )
         match = re.fullmatch(
             r"\s*VERDICT:\s*(APPROVE|REVISE|SEARCH)\s+(?:LINES:\s*([^\n]*)\n\s*)?FEEDBACK:\s*(.+?)\s*",

@@ -228,7 +228,7 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
             {step.agent} · {step.seconds}s
             {(step.retries > 0 || step.backoff > 0) && <small> · {step.retries} {step.retries === 1 ? "retry" : "retries"} · {step.backoff}s delay</small>}
             {step.attempts?.map((attempt, i) => <small key={i} style={{display:"block"}}>
-              {attempt.provider} · {attempt.result} · {attempt.seconds}s
+              {attempt.provider}{attempt.model && " · " + attempt.model} · {attempt.result} · {attempt.seconds}s
             </small>)}
           </p>)}
         </details>}

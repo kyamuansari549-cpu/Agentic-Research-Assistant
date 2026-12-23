@@ -97,7 +97,7 @@ def test_workspace(user, providers, monkeypatch, tmp_path):
         critic.call_llm.return_value = "VERDICT: REVISE\nFEEDBACK: Missing independent replication."
         original = planner.call_llm.return_value
 
-        def slow_plan(*args):
+        def slow_plan(*args, **kwargs):
             time.sleep(2.5)
             return original
 

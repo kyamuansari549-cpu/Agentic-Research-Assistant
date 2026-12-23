@@ -47,6 +47,7 @@ def planner_node(state: AgentState) -> dict:
     raw = call_llm(
         DEFINITION_PROMPT if definition else SYSTEM_PROMPT,
         f"Research question: {query}\nMax sub-questions: {limit}",
+        task="planner",
     )
 
     simple = False

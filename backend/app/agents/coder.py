@@ -1,5 +1,7 @@
 """Ask for a bounded data specification. Only application code renders it."""
 
+import re
+
 from app.tools.charts import render_chart
 from app.tools.evidence import NUMBER, source_block
 from app.tools.llm import call_llm
@@ -15,11 +17,18 @@ Never invent or extrapolate data. Never write code."""
 def coder_node(state):
     evidence = state.get("evidence", [])
     empty = {"code_used": False, "code_output": None, "chart_path": None}
+    # Descriptive questions often contain dates and chemical formulas, not chart data.
+    if state.get("options", {}).get("format") != "comparison" and not re.search(
+        r"\b(chart|graph|plot|compare|comparison|versus|vs|trend\w*|percent\w*|statistics|rates?|growth|data visualization)\b",
+        state["query"],
+        re.IGNORECASE,
+    ):
+        return empty
     # The renderer needs two measurements. Skip sources with no numeric data.
     numeric = [s for s in evidence if NUMBER.search(s["passage"])]
     if sum(len(NUMBER.findall(s["passage"])) for s in numeric) < 2:
         return empty
-    raw = call_llm(PROMPT, state["query"] + "\n" + source_block(numeric))
+    raw = call_llm(PROMPT, state["query"] + "\n" + source_block(numeric[:6]), task="chart")
     chart = render_chart(raw, evidence)
     if not chart:
         return empty

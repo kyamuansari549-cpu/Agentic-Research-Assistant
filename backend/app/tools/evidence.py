@@ -112,3 +112,35 @@ def check_draft(draft, evidence):
 def render_citations(text, evidence):
     registry = {s["id"]: s["url"] for s in evidence}
     return CITATION.sub(lambda m: f"[S{m[1]}]({registry['S' + m[1]]})", text)
+
+
+def relevant_sources(sources, query, *, keep=(), limit=5):
+    """Always preserve explicit references. Fill remaining slots by word overlap."""
+    terms = set(re.findall(r"\w{4,}", query.casefold()))
+
+    def score(source):
+        words = set(re.findall(r"\w{4,}", (source["title"] + " " + source["passage"]).casefold()))
+        return (source["id"] in keep, len(words & terms))
+
+    return sorted(sources, key=score, reverse=True)[: max(limit, len(keep))]
+
+
+def writer_block(sources, query):
+    """Keep every source ID. Compact long snippets at sentence boundaries for drafting only."""
+    terms = set(re.findall(r"\w{4,}", query.casefold()))
+    blocks = []
+    for s in sources:
+        text = s["passage"]
+        if len(text) > 560:
+            parts = re.split(r"(?<=[.!?])\s+", text)
+            if len(parts) > 1:
+
+                def score(i):
+                    return len(terms.intersection(re.findall(r"\w{4,}", parts[i].casefold())))
+
+                best = max(range(len(parts)), key=score)
+                start = max(0, best - 1)
+                text = " ".join(parts[start : best + 2])
+        title = "" if s["title"].startswith(("http://", "https://")) else s["title"]
+        blocks.append(source_block([{**s, "title": title, "passage": text}]))
+    return "\n\n".join(blocks)
