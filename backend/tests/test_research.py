@@ -157,3 +157,20 @@ def test_old_reports_upgrade(tmp_path, monkeypatch):
     db.init_db()
     assert db.get_report("u", "r")["metadata"] == {}
     assert db.get_report("u", "r")["report_markdown"] == "Earlier report"
+
+
+def test_quick_web_research(providers):
+    critic.call_llm.return_value = "VERDICT: REVISE\nFEEDBACK: More data needed"
+    options = {"mode": "quick", "scope": "web", "format": "brief"}
+    research_graph.invoke({"job_id": "test", "query": "Compare panels", "options": options})
+    researcher._fetch_and_filter_papers.assert_not_called()
+    writer.call_llm.assert_called_once()
+    assert "executive summary" in writer.call_llm.call_args.args[0]
+
+
+def test_academic_papers_only(providers):
+    researcher._fetch_and_filter_papers.return_value = providers
+    options = {"mode": "academic", "scope": "papers", "format": "comparison"}
+    research_graph.invoke({"job_id": "test", "query": "Compare panels", "options": options})
+    researcher._throttled_search.assert_not_called()
+    assert "study methods" in writer.call_llm.call_args.args[0]

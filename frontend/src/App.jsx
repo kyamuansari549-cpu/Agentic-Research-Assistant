@@ -8,19 +8,8 @@ import HistorySidebar from "./components/HistorySidebar.jsx";
 import ToolsPanel from "./components/ToolsPanel.jsx";
 import { startResearch, streamResearch, cancelResearch, fetchMe, loginUrl, fetchReport, askFollowUp } from "./api";
 
-/* ── Brand mark: custom "R" monogram for Research ─── */
-function BrandMark({ size = 26 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
-      <rect x="1.5" y="1.5" width="37" height="37" rx="10.5" fill="#211a15" stroke="#3a2e26" strokeWidth="1.5" />
-      <g stroke="#5bb5a5" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round">
-        <line x1="14.5" y1="10.5" x2="14.5" y2="29.5" />
-        <path d="M14.5 10.5 H22.8 A6 6 0 0 1 22.8 22.5 H14.5" />
-        <line x1="19.5" y1="22.5" x2="27" y2="29.5" />
-      </g>
-    </svg>
-  );
-}
+import { Mark as BrandMark, Preview, Suggestions, Icon } from "./components/Workspace";
+
 
 function PlusIcon() {
   return (
@@ -151,8 +140,7 @@ const TOOL_META = {
   gaps:       { title: "Research Gaps",     subtitle: "Surface open questions and future research directions." },
 };
 
-/* Tools shown as quick chips under the hero composer */
-const CHIP_TOOLS = ["paraphrase", "plagiarism", "ai-detect", "pdf-chat", "summarize", "gaps"];
+const DEFAULTS = {mode: "deep", scope: "all", format: "report"};
 
 export default function App() {
   const [session, setSession] = useState(0);
@@ -163,6 +151,18 @@ function Workspace({ reset }) {
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [backendSlow, setBackendSlow] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [options, setOptions] = useState(DEFAULTS);
+  function saveDraft() {
+    sessionStorage.setItem("guest-draft", JSON.stringify({query, options, activePage, time: Date.now()}));
+  }
+  const pdfPicker = useRef(null);
+  const [pendingPdf, setPendingPdf] = useState(null);
+  function attach() {
+    if (user) return pdfPicker.current.click();
+    goToPage("pdf-chat");
+    if (!user) setPreview("login");
+  }
   const [activePage, setActivePage] = useState("research");
   const [sidebarOpen, setSidebarOpen] = useState(false);       // mobile drawer
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false); // desktop collapse
@@ -239,6 +239,16 @@ function Workspace({ reset }) {
       setUser(account);
       setAuthChecked(true);
       if (account) {
+        const draft = sessionStorage.getItem("guest-draft");
+        sessionStorage.removeItem("guest-draft");
+        if (draft) {
+          const saved = JSON.parse(draft);
+          if (Date.now() - saved.time < 1800000) {
+            setQuery(saved.query);
+            setOptions(saved.options);
+            setActivePage(saved.activePage);
+          }
+        }
         const pending = sessionStorage.getItem("job-" + account.id);
         if (pending) {
           const { jobId, question } = JSON.parse(pending);
@@ -284,10 +294,12 @@ function Workspace({ reset }) {
     setActiveReportId(null);
     setFollowUps([]);
     setActivePage("research");
+    setOptions(DEFAULTS);
     setSidebarOpen(false);
   }
 
   function goToPage(key) {
+    if (key !== activePage) clearError();
     setActivePage(key);
     setSidebarOpen(false);
   }
@@ -330,7 +342,7 @@ function Workspace({ reset }) {
   async function handleSubmit() {
     const question = query.trim();
     if (!question) return;
-    if (!user) return showError("Sign in with Google to run your research question.");
+    if (!user) return setPreview("login");
     stopStream();
     const run = generation.current;
     setSubmittedQuery(question);
@@ -339,7 +351,7 @@ function Workspace({ reset }) {
     clearError(); setIsRunning(true); setHasStarted(true);
     setActivityOpen(false); setActiveReportId(null); setFollowUps([]);
     try {
-      const jobId = await startResearch(question);
+      const jobId = await startResearch(question, options);
       if (run !== generation.current) {
         cancelResearch(jobId);
         return;
@@ -417,19 +429,27 @@ function Workspace({ reset }) {
     );
   }
 
-  const firstName = user?.name ? user.name.split(" ")[0] : null;
+
   const isLight = theme === "light";
   const toggleTheme = () => setTheme((t) => (t === "dark" ? "light" : "dark"));
 
   return (
     <MotionConfig reducedMotion="user">
+    <input hidden type="file" accept="application/pdf,.pdf" ref={pdfPicker} onChange={e => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      e.target.value = "";
+      setPendingPdf(file);
+      goToPage("pdf-chat");
+    }}/>
+    {preview && <Preview kind={preview} close={() => setPreview(null)} signIn={saveDraft} url={loginUrl()}/>}
     <div className={`shell ${sidebarCollapsed ? "shell--collapsed" : ""}`}>
       {/* ── Mobile header ── */}
       <header className="mobile-header">
         <button className="mobile-menu-btn" onClick={() => setSidebarOpen(v => !v)} aria-label="Menu">
           <span /><span /><span />
         </button>
-        <span className="mobile-logo">Research Assistant</span>
+        <span className="mobile-logo"><BrandMark size={24}/> Research Assistant</span>
         <button
           className="theme-icon-btn"
           onClick={toggleTheme}
@@ -468,10 +488,11 @@ function Workspace({ reset }) {
           New chat
         </button>
 
-        <nav className="sidebar-nav">
+        <nav className="sidebar-nav" aria-label="Workspace">
           {NAV_ITEMS.map((item) => (
             <button
               key={item.key}
+              aria-current={activePage === item.key ? "page" : undefined}
               className={`sidebar-nav-item ${activePage === item.key ? "sidebar-nav-item--active" : ""}`}
               onClick={() => goToPage(item.key)}
             >
@@ -561,7 +582,7 @@ function Workspace({ reset }) {
               </AnimatePresence>
             </div>
           ) : (
-            <a className="sidebar-login-btn" href={loginUrl()}>
+            <a className="sidebar-login-btn" onClick={saveDraft} href={loginUrl()}>
               Sign in with Google
             </a>
           )}
@@ -579,7 +600,7 @@ function Workspace({ reset }) {
           <ExpandIcon />
         </button>
 
-        {error && (
+        {error && activePage === "research" && (
           <div className="error-bar" role="alert">
             <span className="error-text">{error}</span>
             {errorRetryable && (
@@ -647,7 +668,7 @@ function Workspace({ reset }) {
 
               {report && (
                 <Rise className="convo-block" delay={0.1}>
-                  <ReportView report={report} metadata={metadata} chartPath={chartPath} />
+                  <ReportView key={activeReportId} reportId={activeReportId} report={report} metadata={metadata} chartPath={chartPath} />
                 </Rise>
               )}
 
@@ -668,6 +689,8 @@ function Workspace({ reset }) {
                   <Composer
                     query={query}
                     setQuery={setQuery}
+                    options={options} setOptions={setOptions} attach={attach}
+                    followUp={!!(report && activeReportId)}
                     onSubmit={report && activeReportId ? handleFollowUp : handleSubmit}
                     onStop={handleStop}
                     isRunning={isRunning || followUpLoading}
@@ -688,47 +711,24 @@ function Workspace({ reset }) {
               animate="show"
               exit={{ opacity: 0, y: -10, transition: { duration: DUR, ease: EASE } }}
             >
-              <motion.div className="hero-mark" variants={riseChild}>
-                <BrandMark size={46} />
-              </motion.div>
-              <motion.div className="hero-eyebrow" variants={riseChild}>
-                Agentic research · 5 agents
-              </motion.div>
+              <motion.div className="hero-mark" variants={riseChild}><BrandMark size={54}/></motion.div>
               <motion.h1 className="hero-greeting" variants={riseChild}>
-                What are we digging into today{firstName ? ", " : ""}
-                {firstName && <span className="hero-name">{firstName}</span>}?
+                What are we <em>exploring?</em>
               </motion.h1>
+              <motion.p className="intro" variants={riseChild}>Ask a question. Get a report with sources you can check.</motion.p>
               <motion.div className="hero-composer" variants={riseChild}>
-                <Composer
-                  query={query}
-                  setQuery={setQuery}
-                  onSubmit={handleSubmit}
-                  onStop={handleStop}
-                  isRunning={isRunning}
-                  autoFocus
-                  placeholder="Ask a research question…"
-                />
+                <Composer query={query} setQuery={setQuery} onSubmit={handleSubmit}
+                  options={options} setOptions={setOptions} attach={attach}
+                  onStop={handleStop} isRunning={isRunning}
+                  placeholder="Ask a research question…" />
               </motion.div>
-              {!user && <a href={loginUrl()} className="guest-login">Sign in with Google to start researching</a>}
-              <div className="chip-row">
-                {CHIP_TOOLS.map((key, idx) => {
-                  const item = NAV_ITEMS.find((n) => n.key === key);
-                  return (
-                    <motion.button
-                      key={key}
-                      className="chip"
-                      onClick={() => goToPage(key)}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: 0.32 + idx * 0.05, duration: 0.22, ease: EASE }}
-                      whileHover={{ scale: 1.05, y: -1 }}
-                      whileTap={{ scale: 0.96 }}
-                    >
-                      {item.icon}
-                      {item.label}
-                    </motion.button>
-                  );
-                })}
+              <Suggestions choose={question => {
+                setQuery(question);
+                document.querySelector(".hero textarea")?.focus();
+              }}/>
+              <div className="hero-links">
+                <button onClick={() => setPreview("sample")}><Icon name="book"/> View sample report</button>
+                {!user && <button className="guest-login" onClick={() => setPreview("login")}>Sign in to research <Icon name="arrow"/></button>}
               </div>
             </motion.div>
           )
@@ -739,8 +739,13 @@ function Workspace({ reset }) {
               <h1 className="tool-page-title">{TOOL_META[activePage].title}</h1>
               <p className="tool-page-subtitle">{TOOL_META[activePage].subtitle}</p>
             </Rise>
-            {user ? <ToolsPanel activeTool={activePage} />
-              : <a href={loginUrl()} className="guest-login">Sign in with Google to use this tool</a>}
+            {user ? <ToolsPanel activeTool={activePage} pendingPdf={pendingPdf} setPendingPdf={setPendingPdf} />
+              : <section className="guest-tool">
+                <BrandMark size={42}/>
+                <h2>{activePage === "pdf-chat" ? "Ask your document a question" : "Start with your own text"}</h2>
+                <p>{activePage === "pdf-chat" ? "Upload a text-based PDF up to 20 MB and find answers with page references." : "Paste text or upload a PDF or image. You can review extracted text before you run the tool."}</p>
+                <a className="guest-login login-action" onClick={saveDraft} href={loginUrl()}>Continue with Google <Icon name="arrow"/></a>
+              </section> }
           </motion.div>
         )}
         </AnimatePresence>

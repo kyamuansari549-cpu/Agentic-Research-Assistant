@@ -103,6 +103,10 @@ def init_db():
             id TEXT PRIMARY KEY, user_id TEXT NOT NULL, query TEXT NOT NULL, state TEXT NOT NULL,
             owner TEXT, events TEXT NOT NULL, report_id TEXT,
             updated DOUBLE PRECISION NOT NULL, created DOUBLE PRECISION NOT NULL)""")
+        if USE_POSTGRES:
+            cur.execute("ALTER TABLE research_jobs ADD COLUMN IF NOT EXISTS options TEXT")
+        elif "options" not in [r["name"] for r in cur.execute("PRAGMA table_info(research_jobs)")]:
+            cur.execute("ALTER TABLE research_jobs ADD COLUMN options TEXT")
         cur.execute("CREATE INDEX IF NOT EXISTS by_job_state ON research_jobs (state, updated)")
         cur.execute("CREATE INDEX IF NOT EXISTS by_report_user ON reports (user_id, created_at)")
 

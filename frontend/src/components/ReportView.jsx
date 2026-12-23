@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { saveNotes } from "../api";
+import { useMemo, useState, useRef, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -30,7 +31,79 @@ function slugify(text, seen) {
   return slug;
 }
 
-export default function ReportView({ report, metadata = {}, chartPath }) {
+export default function ReportView({ reportId, report, metadata = {}, chartPath }) {
+  const [notes, setNotes] = useState(metadata.notes || []);
+  const [quote, setQuote] = useState("");
+  const [comment, setComment] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [focus, setFocus] = useState(false);
+  const [zoom, setZoom] = useState(false);
+  const body = useRef(null);
+  const start = useRef(0);
+  const sample = metadata.review_status === "sample";
+  const options = metadata.options || {};
+  useEffect(() => {
+    function escape(e) { if (e.key === "Escape") setFocus(false); }
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, []);
+  async function persist(next) {
+    setSaving(true);
+    try {
+      await saveNotes(reportId, next);
+      setNotes(next); setQuote(""); setComment(""); setMessage("Notes saved");
+    } catch (err) { setMessage(err.message); }
+    finally { setSaving(false); }
+  }
+  function captureSelection() {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    const selected = range.toString().trim();
+    if (!selected || !body.current.contains(selection.anchorNode) || !body.current.contains(selection.focusNode)) return;
+    if (selected.length > 500) { setMessage("Select up to 500 characters."); return; }
+    const prefix = document.createRange();
+    prefix.selectNodeContents(body.current);
+    prefix.setEnd(range.startContainer, range.startOffset);
+    start.current = prefix.toString().length + range.toString().indexOf(selected);
+    setMessage(""); setQuote(selected);
+  }
+  async function copyReport() {
+    try {
+      await navigator.clipboard.writeText(report);
+      setMessage("Report copied");
+    } catch { setMessage("Copy unavailable. Select the report text to copy it."); }
+  }
+  const markNotes = useMemo(() => () => tree => {
+    if (!notes.length) return;
+    // DOM Range and the Markdown tree both count UTF-16 text units.
+    let offset = 0;
+    const sorted = [...notes].sort((a,b) => a.start - b.start);
+    function walk(node) {
+      if (!node.children) return;
+      node.children = node.children.flatMap(child => {
+        if (child.type !== "text") { walk(child); return [child]; }
+        const from = offset;
+        offset += child.value.length;
+        const parts = [];
+        let cursor = from;
+        for (const n of sorted) {
+          const left = Math.max(cursor, n.start);
+          const right = Math.min(offset, n.start + n.quote.length);
+          if (right <= left) continue;
+          if (left > cursor) parts.push({type:"text", value:child.value.slice(cursor-from, left-from)});
+          parts.push({type:"element", tagName:"mark", properties:{}, children:[
+            {type:"text", value:child.value.slice(left-from, right-from)}
+          ]});
+          cursor = right;
+        }
+        if (cursor < offset) parts.push({type:"text", value:child.value.slice(cursor-from)});
+        return parts;
+      });
+    }
+    walk(tree);
+  }, [notes]);
   // Build a jump-nav from the report's own H1/H2 lines. Recomputed
   // whenever the report text changes; the heading renderers below use
   // the same slugify sequence so the ids line up with these hrefs.
@@ -63,21 +136,34 @@ export default function ReportView({ report, metadata = {}, chartPath }) {
     img: () => null,
     a: ({ href, children }) => {
       if (!href || (status && !destinations.has(href))) return <span>{children}</span>;
-      return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+      const source = evidence.find(s => s.url === href);
+      if (!source) return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+      return <a className="source-ref" href={href} title={source.title + " — " + source.passage}
+        onClick={e => {
+          if (e.ctrlKey || e.metaKey) return;
+          e.preventDefault();
+          const node = document.getElementById("passage-" + source.id);
+          if (node) { node.open = true; node.querySelector("summary").focus(); node.scrollIntoView({block:"center"}); }
+        }}>{children}</a>;
     },
     h1: headingComponent("h1"),
     h2: headingComponent("h2"),
   };
 
   return (
-    <div className="report-panel" id="report-print-area">
+    <div className={focus ? "report-panel reader-focus" : "report-panel"} id="report-print-area">
       <div className="report-panel-head">
-        <p className="eyebrow">{approved ? "Reviewed report" : "Research draft"}</p>
-        <button className="pdf-button no-print" onClick={() => window.print()}>
-          Print / Save PDF
-        </button>
+        <p className="eyebrow">{sample ? "Sample report · illustrative data" : approved ? "Reviewed report" : "Research draft"}</p>
+        {!sample && <div className="reader-actions no-print">
+          <button onClick={() => setFocus(!focus)}>{focus ? "Exit focus" : "Focus"}</button>
+          <button onClick={copyReport}>Copy</button>
+          <a download="research-report.md" href={"data:text/markdown;charset=utf-8," + encodeURIComponent(report)}>Markdown</a>
+          <button onClick={() => window.print()}>Print / PDF</button>
+        </div>}
       </div>
-      {!approved && (
+      <div className="reading-info">{Math.max(1, Math.ceil(report.split(/\s+/).length / 220))} min read · {evidence.length} source{evidence.length === 1 ? "" : "s"}</div>
+      {message && <p role="status">{message}</p>}
+      {!approved && !sample && (
         <div className="review-warning" role="status">
           <strong>{status ? "Needs review" : "Review status unavailable"}</strong>
           <p>{feedback || "This report predates saved review results. Check its sources before relying on it."}</p>
@@ -104,19 +190,43 @@ export default function ReportView({ report, metadata = {}, chartPath }) {
         </nav>
       )}
       {chartPath && (
-        <img className="report-chart" src={chartPath} alt="Generated data chart" />
+        <div className="chart-view">
+          <button onClick={() => setZoom(!zoom)} aria-label="Toggle chart zoom" aria-pressed={zoom}>
+            <img className="report-chart" src={chartPath} alt="Generated data chart" />
+          </button>
+          {metadata.chart_summary && <details><summary>Chart values and sources</summary><p>{metadata.chart_summary}</p></details>}
+        </div>
       )}
-      <div className="markdown-body">
-        <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <div className="markdown-body" ref={body} onMouseUp={captureSelection} onKeyUp={captureSelection} onTouchEnd={captureSelection}>
+        <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[markNotes]} components={components}>
           {report}
         </ReactMarkdown>
       </div>
+      {reportId && <section className="annotations no-print">
+        <h3>Highlights & notes</h3>
+        {!quote && <p>Select text in the report to highlight it and add a note.</p>}
+        {quote && <div className="note-editor">
+          <blockquote>{quote}</blockquote>
+          <textarea aria-label="Note" maxLength={1000} placeholder="Add a note (optional)" value={comment} onChange={e => setComment(e.target.value)}/>
+          <button disabled={saving || notes.length >= 40} onClick={() => persist([...notes, {quote,note:comment,start:start.current}])}>Save highlight</button>
+          <button onClick={() => {setQuote(""); setComment("");}}>Cancel</button>
+        </div>}
+        {notes.map((n,i) => <div key={i}><blockquote>{n.quote}</blockquote><p>{n.note}</p>
+          <button disabled={saving} onClick={() => persist(notes.filter((_,j) => j !== i))}>Remove</button></div>)}
+      </section>}
+      {!sample && options.mode && <details className="method">
+        <summary>Research method</summary>
+        <p>Mode · {options.mode} · {options.format}</p>
+        <p>Sources · {{all:"Web and research papers",papers:"Research papers only",web:"Web only"}[options.scope]}</p>
+        <p>Review passes · {(metadata.revision_count || 0) + 1}</p>
+        <p>The reviewer checks the draft against retrieved passages. Check the original sources before using important claims.</p>
+      </details>}
       {evidence.length > 0 && <section className="sources">
         <h3>Source passages</h3>
-        {evidence.map(s => <details key={s.id}>
+        {evidence.map(s => <details id={"passage-" + s.id} key={s.id}>
           <summary><span>{s.id}</span> {s.title} {cited.includes(s.id) && <small> · cited</small>}</summary>
           <p>{s.passage}</p>
-          <a href={s.url} target="_blank" rel="noopener noreferrer">Open source ↗</a>
+          {!sample && <a href={s.url} target="_blank" rel="noopener noreferrer">Open source ↗</a>}
           {s.pdf_url && <a href={s.pdf_url} target="_blank" rel="noopener noreferrer">Open PDF ↗</a>}
         </details>)}
       </section>}

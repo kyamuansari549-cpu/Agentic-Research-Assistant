@@ -4,6 +4,10 @@ Ask a research question, inspect the passages behind an answer and follow up on 
 
 ![Research workspace with a local sample account](docs/workspace.png)
 
+Open **Deep research** below the question to change modes. Quick runs a single review pass. Deep allows revisions. Academic defaults to papers and asks the writer to discuss study methods. You can select web sources, papers or both and request a brief, report or comparison.
+
+Use **View sample report** to try the reader before signing in. The sample uses illustrative data. In a saved report, click a citation to inspect its passage, select text to save a highlight and note, or choose Focus for uninterrupted reading. Highlights and notes are stored with the report in your account.
+
 ## How a report is built
 
 ```mermaid

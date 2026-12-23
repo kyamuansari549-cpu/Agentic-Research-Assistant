@@ -79,7 +79,8 @@ def _fetch_and_filter_papers(query: str) -> list:
 
 
 def researcher_node(state: AgentState) -> dict:
-    subtasks = state["subtasks"]
+    scope = state.get("options", {}).get("scope", "all")
+    subtasks = [] if scope == "papers" else state["subtasks"]
     feedback = state.get("critic_feedback", "")
 
     # Real-paper search runs ONCE per job on the original query (not per
@@ -87,7 +88,7 @@ def researcher_node(state: AgentState) -> dict:
     # for a given query, so re-fetching would just burn API calls).
     # The relevance gate drops API-ranking misses (e.g. a paper that only
     # matched a stray year in its title) before the Writer ever sees them.
-    papers = state.get("papers")
+    papers = [] if scope == "web" else state.get("papers")
     paper_future = None
 
     # Run all sub-tasks concurrently. Search calls stay throttled (via the

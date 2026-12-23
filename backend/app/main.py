@@ -1,6 +1,7 @@
 """Research jobs, saved reports and document tools."""
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
@@ -27,6 +28,7 @@ from app.schemas import (
     PDFUploadResponse,
     PlagiarismRequest,
     PlagiarismResponse,
+    ReportNotes,
     ResearchGap,
     ResearchGapRequest,
     ResearchGapResponse,
@@ -128,7 +130,7 @@ def start_research(req: ResearchRequest, user: dict = Depends(get_current_user))
         raise HTTPException(400, "Query cannot be empty")
     _limit_text(req.query, MAX_QUERY_CHARS, "Query")
     limit_user(user["id"], "research", max_requests=10)
-    return ResearchJobResponse(job_id=jobs.enqueue(user["id"], req.query.strip()))
+    return ResearchJobResponse(job_id=jobs.enqueue(user["id"], req.query.strip(), req.model_dump(exclude={"query"})))
 
 
 @app.get("/api/research/{job_id}/stream")
@@ -183,6 +185,23 @@ def report_follow_up(report_id: str, req: FollowUpRequest, user: dict = Depends(
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
     return FollowUpResponse(answer=answer)
+
+
+@app.put("/api/reports/{report_id}/notes")
+def update_notes(report_id: str, req: ReportNotes, user: dict = Depends(get_current_user)):
+    limit_user(user["id"], "notes", max_requests=60)
+    report = db.get_report(user["id"], report_id)
+    if not report:
+        raise HTTPException(404, "Report not found")
+    metadata = report["metadata"]
+    metadata["notes"] = req.model_dump()["notes"]
+    with db.get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(db.sql("UPDATE reports SET metadata=? WHERE id=? AND user_id=?"),
+                    (json.dumps(metadata), report_id, user["id"]))
+        if not cur.rowcount:
+            raise HTTPException(404, "Report not found")
+    return {"saved": True}
 
 
 @app.delete("/api/reports/{report_id}")

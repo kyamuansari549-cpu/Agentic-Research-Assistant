@@ -12,6 +12,7 @@ class SubTask(TypedDict):
 
 
 class AgentState(TypedDict, total=False):
+    options: dict[str, str]
     job_id: str
     query: str
 
@@ -27,6 +28,7 @@ class AgentState(TypedDict, total=False):
     code_used: bool
     code_output: str | None
     chart_path: str | None
+    chart_summary: str | None
 
     # writer output
     draft_report: str

@@ -2,7 +2,7 @@
  * ToolsPanel — receives activeTool from App and renders the matching tool UI.
  * No emojis anywhere. Clean text-only buttons and labels.
  */
-import { useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -271,7 +271,7 @@ function AIDetect() {
 
 // ─── 4. PDF Chat ───────────────────────────────────────────────────
 
-function PDFChat() {
+function PDFChat({ pendingPdf, setPendingPdf }) {
   const [session, setSession] = useState(null);
   const [question, setQuestion] = useState("");
   const [history, setHistory] = useState([]);
@@ -280,14 +280,26 @@ function PDFChat() {
   const [err, setErr] = useState("");
   const fileRef = useRef();
   const endRef = useRef();
+  const started = useRef(null);
+  useEffect(() => {
+    if (pendingPdf && pendingPdf !== started.current) {
+      started.current = pendingPdf;
+      setPendingPdf(null);
+      upload(pendingPdf);
+    }
+  }, [pendingPdf, setPendingPdf]);
 
-  async function handleFile(e) {
+  function handleFile(e) {
     const file = e.target.files?.[0];
-    if (!file) return;
+    e.target.value = "";
+    if (file) upload(file);
+  }
+
+  async function upload(file) {
     setUploading(true); setErr(""); setSession(null); setHistory([]);
     try { setSession(await uploadPDF(file)); }
     catch (e) { setErr(e.message); }
-    finally { setUploading(false); e.target.value = ""; }
+    finally { setUploading(false); }
   }
 
   async function handleRemove() {
@@ -520,14 +532,14 @@ const TOOLS = {
   gaps:       { Component: ResearchGaps },
 };
 
-export default function ToolsPanel({ activeTool, setActiveTool }) {
+export default function ToolsPanel({ activeTool, ...props }) {
   const tool = TOOLS[activeTool] || TOOLS["paraphrase"];
   const { Component } = tool;
 
   return (
     <div className="tool-page-inner">
       <div className="tool-page-body">
-        <Component />
+        <Component {...props} />
       </div>
     </div>
   );

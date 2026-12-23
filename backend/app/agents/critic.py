@@ -35,11 +35,12 @@ def critic_node(state):
             issues.append("The reviewer did not return a clear verdict.")
         elif match[1].upper() != "APPROVE":
             issues.append(match[2] if match[2].lower() != "none" else "Review requested.")
+    limit = 0 if state.get("options", {}).get("mode") == "quick" else settings.max_revision_cycles
     approved = not issues
     status = (
         "approved"
         if approved
-        else ("revision_limit_reached" if count >= settings.max_revision_cycles else "needs_review")
+        else ("revision_limit_reached" if count >= limit else "needs_review")
     )
     return {
         "approved": approved,

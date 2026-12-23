@@ -10,6 +10,7 @@ export function loginUrl() {
 }
 
 export async function fetchMe() {
+  if (!sessionStorage.getItem("token")) return null;
   // 8-second timeout so a sleeping Render backend doesn't freeze the app
   // on the "Loading..." screen forever. If the request times out or fails,
   // we treat the user as logged out and let them interact normally.
@@ -67,11 +68,11 @@ export async function askFollowUp(reportId, question, history) {
   return data.answer;
 }
 
-export async function startResearch(query) {
+export async function startResearch(query, options) {
   const res = await fetch(`${API_BASE}/api/research`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
-    body: JSON.stringify({ query }),
+    body: JSON.stringify({ query, ...options }),
   });
   if (res.status === 401) throw new Error("UNAUTHENTICATED");
   if (!res.ok) {
@@ -257,4 +258,12 @@ export async function findResearchGaps(text) {
     throw new Error(err.detail || "Research gap analysis failed");
   }
   return res.json();
+}
+
+export async function saveNotes(reportId, notes) {
+  const res = await fetch(API_BASE + "/api/reports/" + encodeURIComponent(reportId) + "/notes", {
+    method: "PUT", headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ notes }),
+  });
+  if (!res.ok) throw new Error("Could not save notes. Retry or sign in again.");
 }

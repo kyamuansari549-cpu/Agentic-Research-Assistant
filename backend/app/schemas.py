@@ -7,6 +7,9 @@ from pydantic import BaseModel, Field
 
 class ResearchRequest(BaseModel):
     query: str
+    mode: str = Field("deep", pattern="^(quick|deep|academic)$")
+    scope: str = Field("all", pattern="^(all|web|papers)$")
+    format: str = Field("report", pattern="^(report|brief|comparison)$")
 
 
 class ResearchJobResponse(BaseModel):
@@ -155,3 +158,13 @@ class ResearchGapResponse(BaseModel):
     limitations_noted_by_authors: str
     suggested_future_directions: list[str]
     overall_assessment: str
+
+
+class ReportNote(BaseModel):
+    start: int = Field(ge=0)
+    quote: str = Field(min_length=1, max_length=500)
+    note: str = Field(max_length=1000)
+
+
+class ReportNotes(BaseModel):
+    notes: list[ReportNote] = Field(max_length=40)

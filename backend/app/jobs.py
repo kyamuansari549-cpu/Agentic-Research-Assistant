@@ -24,7 +24,7 @@ MESSAGES = {
 }
 
 
-def enqueue(user_id, query):
+def enqueue(user_id, query, options=None):
     job_id, now = uuid.uuid4().hex, time.time()
     with db.get_conn() as conn:
         cur = conn.cursor()
@@ -44,8 +44,8 @@ def enqueue(user_id, query):
             raise HTTPException(429, "Finish or stop an active report before starting another.")
         cur.execute(
             db.sql("""INSERT INTO research_jobs
-            (id,user_id,query,state,events,created,updated) VALUES (?,?,?,'queued','[]',?,?)"""),
-            (job_id, user_id, query, now, now),
+            (id,user_id,query,state,events,created,updated,options) VALUES (?,?,?,'queued','[]',?,?,?)"""),
+            (job_id, user_id, query, now, now, json.dumps(options or {})),
         )
     return job_id
 
@@ -78,7 +78,7 @@ def claim():
         cur = conn.cursor()
         cur.execute(
             db.sql(
-                "SELECT id,user_id,query FROM research_jobs WHERE "
+                "SELECT id,user_id,query,options FROM research_jobs WHERE "
                 + available
                 + " ORDER BY created LIMIT 1"
             ),
@@ -139,7 +139,8 @@ async def process(job):
     events = []
     tracker = usage.Usage()
     token = usage.current.set(tracker)
-    stream = research_graph.astream({"job_id": job["id"], "query": job["query"]})
+    options = json.loads(job.get("options") or "{}")
+    stream = research_graph.astream({"job_id": job["id"], "query": job["query"], "options": options})
     try:
         while True:
             step = await asyncio.wait_for(anext(stream), timeout=STEP_TIMEOUT)

@@ -24,12 +24,14 @@ Example: ["What is X's current market size in India?", "Who are X's top 3 compet
 
 def planner_node(state: AgentState) -> dict:
     query = state["query"]
+    options = state.get("options", {})
+    limit = 1 if options.get("mode") == "quick" else settings.max_subtasks
     raw = call_llm(
         SYSTEM_PROMPT,
-        f"Research question: {query}\nMax sub-questions: {settings.max_subtasks}",
+        f"Research question: {query}\nMax sub-questions: {limit}",
     )
 
-    subtasks = _parse_subtasks(raw, fallback_query=query)
+    subtasks = _parse_subtasks(raw, fallback_query=query)[:limit]
 
     return {
         "subtasks": [

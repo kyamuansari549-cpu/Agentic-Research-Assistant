@@ -12,6 +12,8 @@ from app.tools.evidence import render_citations
 
 def finalize_node(state: AgentState) -> dict:
     return {
+        "options": state.get("options", {}),
+        "chart_summary": state.get("code_output") if state.get("chart_path") else None,
         "final_report": render_citations(state["draft_report"], state["evidence"]),
         "chart_path": state.get("chart_path"),
         "review_status": state["review_status"],

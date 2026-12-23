@@ -16,8 +16,18 @@ If reliable evidence is missing, acknowledge that limitation and do not guess.""
 def writer_node(state):
     evidence = state.get("evidence", [])
     if evidence:
+        options = state.get("options", {})
+        guidance = {
+            "comparison": "Compare options side by side using parallel headings and clear tradeoffs.",
+            "brief": "Provide a short executive summary with up to five key findings.",
+            "report": "Organize a report into findings, limitations and conclusions.",
+        }[options.get("format", "report")]
+        if options.get("mode") == "academic":
+            guidance += " Discuss study methods, limitations and conflicting findings. Name authors and years."
+        elif options.get("mode") == "quick":
+            guidance += " Stay under 200 words."
         draft = call_llm(
-            SYSTEM_PROMPT,
+            SYSTEM_PROMPT + "\n" + guidance,
             f"Question\n{state['query']}\n\nPassages\n{source_block(evidence)}\n\n"
             f"Notes\n{chr(10).join(state.get('research_notes', []))}\n\n"
             f"Analysis\n{state.get('code_output') or ''}\n\n"
