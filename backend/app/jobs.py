@@ -192,7 +192,7 @@ async def process(job):
             error = (
                 "Research failed. Check the configured model and search services before retrying."
             )
-        log.warning("Job %s failed (%s)", job["id"], type(exc).__name__)
+        log.exception("Job %s failed", job["id"])
         events.append({"agent": "system", "status": "error", "message": error})
         await asyncio.to_thread(save, job, events, "failed")
     finally:

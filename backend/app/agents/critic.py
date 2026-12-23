@@ -122,17 +122,21 @@ def critic_node(state):
         # angles/conflicts are visible to the critic.
         passages = cited_passages + uncited[:3] if cited_passages else evidence[:8]
         claims = extract_claims(state["draft_report"])
-        result = call_llm(
-            SYSTEM_PROMPT,
-            f"Question\n{state['query']}\nResearch angles\n"
-            f"{json.dumps(state.get('research_angles') or [])}\n"
-            f"Coverage\n{json.dumps(coverage)[:3000]}\n"
-            f"Claims\n{json.dumps(claims)[:6000]}\n"
-            f"Draft\n{numbered(state['draft_report'])}\n"
-            f"Passages\n{source_block(passages, max_passage_chars=1000)}",
-            temperature=0.0,
-            task="critic",
-        )
+        try:
+            result = call_llm(
+                SYSTEM_PROMPT,
+                f"Question\n{state['query']}\nResearch angles\n"
+                f"{json.dumps(state.get('research_angles') or [])}\n"
+                f"Coverage\n{json.dumps(coverage)[:3000]}\n"
+                f"Claims\n{json.dumps(claims)[:6000]}\n"
+                f"Draft\n{numbered(state['draft_report'])}\n"
+                f"Passages\n{source_block(passages, max_passage_chars=1000)}",
+                temperature=0.0,
+                task="critic",
+            )
+        except Exception:
+            result = ""
+            issues.append("The reviewer service was unavailable; draft is unapproved.")
         parsed = _parse_critic(result)
         if not parsed:
             issues.append("The reviewer did not return a clear verdict.")
