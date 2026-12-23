@@ -154,6 +154,7 @@ async def process(job):
     stream = research_graph.astream({"job_id": job["id"], "query": job["query"], "options": options})
     try:
         while True:
+            attempt_start = len(tracker.attempts)
             before = tracker.summary()
             started = time.monotonic()
             step = await asyncio.wait_for(anext(stream), timeout=STEP_TIMEOUT)
@@ -164,7 +165,8 @@ async def process(job):
                 stages.append({
                     "agent": event["agent"], "seconds": seconds,
                     "retries": after["retries"] - before["retries"],
-                    "backoff": after["backoff"] - before["backoff"],
+                    "backoff": round(after["backoff"] - before["backoff"], 2),
+                    "attempts": tracker.attempts[attempt_start:],
                 })
                 events.append(dict(event, seconds=seconds))
                 if node == "finalize":

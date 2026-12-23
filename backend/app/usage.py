@@ -21,15 +21,21 @@ class Usage:
     counts: Counter = field(default_factory=Counter)
     lock: Lock = field(default_factory=Lock)
     incomplete: bool = False
+    available_at: dict[str, float] = field(default_factory=dict)
+    attempts: list[dict] = field(default_factory=list)
+
+    def record_attempt(self, provider, result, seconds):
+        with self.lock:
+            self.attempts.append({"provider": provider, "result": result, "seconds": round(seconds, 2)})
 
     def before_call(self):
         with self.lock:
             if self.counts["total"] >= settings.max_job_tokens:
                 raise BudgetReached("Research reached the configured token budget.")
 
-    def retry(self, delay):
+    def retry(self, delay, *, is_retry=True):
         with self.lock:
-            self.counts["retries"] += 1
+            self.counts["retries"] += int(is_retry)
             self.counts["backoff"] += delay
 
     def record(self, provider, tokens_in, tokens_out):
@@ -55,7 +61,7 @@ class Usage:
             return {
                 "seconds": round(monotonic() - self.started, 2),
                 "retries": self.counts["retries"],
-                "backoff": self.counts["backoff"],
+                "backoff": round(self.counts["backoff"], 2),
                 "calls": self.counts["groq"] + self.counts["gemini"],
                 "tokens": self.counts["total"] if not self.incomplete else None,
                 "estimated_usd": round(cost, 6) if priced and self.counts["total"] else None,

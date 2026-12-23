@@ -1,17 +1,11 @@
-"""
-LLM access for every agent: Groq is the primary provider, with Gemini as
-the fallback. Transient provider errors (HTTP 429 rate-limit, 503
-overload) are retried in a round-robin across the configured providers
-with growing backoff, so a single busy provider never kills an agent
-step -- the call simply moves to whichever provider can serve it.
+"""Groq with optional Gemini fallback and per-report provider cooldowns."""
 
-Without a GOOGLE_API_KEY configured, the round-robin degrades to
-Groq-only retries (same resilience, one provider).
-"""
+import math
 import time
+from email.utils import parsedate_to_datetime
 
 import httpx
-from groq import APIConnectionError, APIStatusError, Groq
+from groq import APIConnectionError, APIStatusError, APITimeoutError, Groq
 
 from app.config import settings
 from app.usage import current
@@ -26,21 +20,33 @@ GEMINI_URL_TEMPLATE = (
     "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 )
 
-# Transient HTTP statuses: safe to retry, possibly on the other provider.
-_TRANSIENT_CODES = (429, 503)
+_TRANSIENT_CODES = (429, 500, 502, 503, 504, 529)
+_RETRY_DELAYS = (2, 5, 10, 20, 30)
+_GEMINI_TIMEOUT = httpx.Timeout(12.0, connect=4.0)
+_RETRY_WINDOW = 100.0
 
-# Waits (seconds) before attempts 2..6. Total patience ~= 67s + API time,
-# comfortably under the 150s per-node ceiling in main.py.
-_RETRY_DELAYS = [2, 5, 10, 20, 30]
+
+def _retry_after(headers):
+    raw = headers.get("retry-after")
+    if not raw:
+        return 0.0
+    try:
+        seconds = float(raw)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(raw).timestamp() - time.time()
+        except (ValueError, TypeError, OverflowError, OSError):
+            return 0.0
+    return max(0.0, seconds) if math.isfinite(seconds) else 0.0
 
 
 class _TransientLLMError(Exception):
-    """A 429/503 from an LLM provider -- retryable, maybe on the other one."""
-
-    def __init__(self, provider: str, code: int, detail: str = ""):
-        super().__init__(f"{provider} HTTP {code}: {detail[:120]}")
+    def __init__(self, provider, code, retry_after=0.0):
         self.provider = provider
         self.code = code
+        self.retry_after = retry_after
+        self.result = f"HTTP {code}" if isinstance(code, int) else code
+        super().__init__(f"{provider} {self.result}")
 
 
 def _call_groq_once(system_prompt: str, user_prompt: str, temperature: float) -> str:
@@ -57,18 +63,25 @@ def _call_groq_once(system_prompt: str, user_prompt: str, temperature: float) ->
             ],
         )
         if tracker := current.get():
-            tracker.record("groq", getattr(response.usage, "prompt_tokens", None),
-                           getattr(response.usage, "completion_tokens", None))
+            tracker.record(
+                "groq",
+                getattr(response.usage, "prompt_tokens", None),
+                getattr(response.usage, "completion_tokens", None),
+            )
         return response.choices[0].message.content.strip()
+    except APITimeoutError as exc:
+        raise _TransientLLMError("groq", "timeout") from exc
     except APIConnectionError as exc:
-        raise _TransientLLMError("groq", 503) from exc
+        raise _TransientLLMError("groq", "connection error") from exc
     except APIStatusError as exc:
         # RateLimitError (429) is a subclass of APIStatusError, so this
         # covers both 429 and 5xx (overload / internal errors). Anything
         # else (401 bad key, 400 bad request, 404 retired model) is
         # non-transient: fail fast so the real cause surfaces.
-        if exc.status_code == 429 or exc.status_code in (500, 502, 503, 529):
-            raise _TransientLLMError("groq", exc.status_code) from exc
+        if exc.status_code in _TRANSIENT_CODES:
+            raise _TransientLLMError(
+                "groq", exc.status_code, _retry_after(exc.response.headers)
+            ) from exc
         raise RuntimeError(f"Groq request failed (HTTP {exc.status_code}).") from exc
 
 
@@ -82,17 +95,17 @@ def _call_gemini_once(system_prompt: str, user_prompt: str, temperature: float) 
         "generationConfig": {"temperature": temperature},
     }
     try:
-        resp = httpx.post(url, headers=headers, json=body, timeout=30.0)
+        resp = httpx.post(url, headers=headers, json=body, timeout=_GEMINI_TIMEOUT)
+    except httpx.TimeoutException as exc:
+        raise _TransientLLMError("gemini", "timeout") from exc
     except httpx.TransportError as exc:
-        raise _TransientLLMError("gemini", 503) from exc
+        raise _TransientLLMError("gemini", "connection error") from exc
     if resp.status_code in _TRANSIENT_CODES:
-        raise _TransientLLMError("gemini", resp.status_code)
+        raise _TransientLLMError("gemini", resp.status_code, _retry_after(resp.headers))
     if resp.status_code != 200:
         # Non-transient (bad key, retired model, bad request): fail fast so
         # the real cause surfaces instead of being retried blindly.
-        raise RuntimeError(
-            f"Gemini request failed (HTTP {resp.status_code})."
-        )
+        raise RuntimeError(f"Gemini request failed (HTTP {resp.status_code}).")
     try:
         data = resp.json()
         if tracker := current.get():
@@ -102,9 +115,7 @@ def _call_gemini_once(system_prompt: str, user_prompt: str, temperature: float) 
             tracker.record("gemini", inputs, total - inputs if total and inputs else None)
         text = data["candidates"][0]["content"]["parts"][0]["text"]
     except (KeyError, IndexError, ValueError) as exc:
-        raise RuntimeError(
-            "Gemini returned an unexpected response."
-        ) from exc
+        raise RuntimeError("Gemini returned an unexpected response.") from exc
     return text.strip()
 
 
@@ -113,12 +124,6 @@ def _fallback_ready() -> bool:
 
 
 def call_llm(system_prompt: str, user_prompt: str, temperature: float = 0.3) -> str:
-    """
-    Sends a single-turn (system + user) chat completion and returns plain
-    text. Tries Groq first, then round-robins across the available
-    providers (Groq, Gemini) on transient 429/503 errors with growing
-    backoff. Gives up only after every provider has been tried repeatedly.
-    """
     if _groq_client is None:
         raise RuntimeError(
             "GROQ_API_KEY is not set. Copy backend/.env.example to backend/.env "
@@ -126,35 +131,43 @@ def call_llm(system_prompt: str, user_prompt: str, temperature: float = 0.3) -> 
         )
 
     providers = ["groq"] + (["gemini"] if _fallback_ready() else [])
-    last_exc: Exception | None = None
-
+    tracker = current.get()
+    # Each report has its own Usage, including the paper relevance worker.
+    available = tracker.available_at if tracker else {}
+    deadline = time.monotonic() + _RETRY_WINDOW
+    last_exc = None
     for attempt in range(len(_RETRY_DELAYS) + 1):
-        if attempt:
-            # A different provider can accept a request immediately.
-            wait = 0 if attempt == 1 and len(providers) > 1 else _RETRY_DELAYS[attempt - 1]
-            print(
-                f"[llm] waiting {wait}s before retry "
-                f"{attempt + 1}/{len(_RETRY_DELAYS) + 1}...",
-                flush=True,
-            )
-            if tracker := current.get():
-                tracker.retry(wait)
-            time.sleep(wait)
-        if tracker := current.get():
+        if tracker:
             tracker.before_call()
-        provider = providers[attempt % len(providers)]
+        now = time.monotonic()
+        # Groq wins ties. A slow fallback may already have consumed Groq's wait.
+        provider = min(providers, key=lambda name: max(now, available.get(name, 0)))
+        wait = max(0, available.get(provider, 0) - now)
+        if now + wait >= deadline:
+            break
+        if tracker and (attempt or wait):
+            tracker.retry(wait, is_retry=bool(attempt))
+        if wait:
+            time.sleep(wait)
+        started = time.monotonic()
+        result = "failed"
         try:
-            if provider == "groq":
-                return _call_groq_once(system_prompt, user_prompt, temperature)
-            return _call_gemini_once(system_prompt, user_prompt, temperature)
+            call = _call_groq_once if provider == "groq" else _call_gemini_once
+            answer = call(system_prompt, user_prompt, temperature)
+            result = "ok"
+            return answer
         except _TransientLLMError as exc:
             last_exc = exc
-            nxt = providers[(attempt + 1) % len(providers)]
-            print(f"[llm] {provider} busy (HTTP {exc.code})", flush=True)
-            if nxt != provider and attempt < len(_RETRY_DELAYS):
-                print(f"[llm] switching to {nxt}...", flush=True)
+            result = exc.result
+            delay = _RETRY_DELAYS[min(attempt, len(_RETRY_DELAYS) - 1)]
+            if provider == "gemini" and exc.code != 429:
+                # Avoid spending another full fallback timeout in later stages.
+                delay = 120
+            available[provider] = time.monotonic() + max(delay, exc.retry_after)
+        finally:
+            seconds = time.monotonic() - started
+            if tracker:
+                tracker.record_attempt(provider, result, seconds)
+            print(f"[llm] {provider} {result} after {seconds:.2f}s", flush=True)
 
-    raise RuntimeError(
-        f"LLM providers unavailable after {len(_RETRY_DELAYS) + 1} attempts: "
-        f"{last_exc}"
-    ) from last_exc
+    raise RuntimeError("No model provider available within the retry budget.") from last_exc

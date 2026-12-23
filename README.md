@@ -101,6 +101,8 @@ python -m playwright install chromium
 
 To include the browser test, set `$env:RUN_BROWSER="1"` in PowerShell or `export RUN_BROWSER=1` in Bash, then run `python -m pytest -q` again. This uses a temporary SQLite file, a local account and controlled provider responses. GitHub Actions also checks a disposable PostgreSQL instance.
 
+Under Research method, new reports show each model attempt's provider, outcome and duration separately from retry delays. A Gemini timeout or temporary server failure pauses Gemini for 120 seconds within that report. Rate limits respect Retry-After when available. The scheduler uses the first available provider and stops scheduling retries after 100 seconds per model call.
+
 The offline evaluation tests eight pairs of hand-written examples. For an optional metered experiment, run `python -m evaluation.run --compare-live comparison.json` with Groq configured. This compares a single writer call against the full workflow on the same fixed evidence. The JSON includes drafts, citation issues, latency, usage and available cost estimates. Check claims against the passages manually. This dataset cannot measure live search quality.
 
 ## Deployment and upgrades
