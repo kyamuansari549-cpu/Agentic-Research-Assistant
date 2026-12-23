@@ -839,6 +839,19 @@ textarea, input, select { font-family: var(--font); }
   margin-bottom: 0.7rem;
 }
 .convo-composer { margin-top: 0.25rem; }
+.followup-q {
+  font-weight: 600;
+  color: var(--text);
+  margin: 0.9rem 0 0.35rem;
+  overflow-wrap: break-word;
+}
+.followup-q:first-of-type { margin-top: 0; }
+.followup-a {
+  color: var(--text-2);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
 
 /* ─── Collapsible agent activity (Claude-style) ─── */
 .activity-block { padding: 0; }

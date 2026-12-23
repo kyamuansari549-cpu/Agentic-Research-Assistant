@@ -6,7 +6,7 @@ import AgentTimeline from "./components/AgentTimeline.jsx";
 import ReportView from "./components/ReportView.jsx";
 import HistorySidebar from "./components/HistorySidebar.jsx";
 import ToolsPanel from "./components/ToolsPanel.jsx";
-import { startResearch, streamResearch, fetchMe, loginUrl, fetchReport } from "./api";
+import { startResearch, streamResearch, fetchMe, loginUrl, fetchReport, askFollowUp } from "./api";
 
 /* ── Brand mark: custom "R" monogram for Research ─── */
 function BrandMark({ size = 26 }) {
@@ -183,6 +183,8 @@ export default function App() {
   };
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [activeReportId, setActiveReportId] = useState(null);
+  const [followUps, setFollowUps] = useState([]); // [{role, content}]
+  const [followUpLoading, setFollowUpLoading] = useState(false);
   const [theme, setTheme] = useState(() => localStorage.getItem("ra-theme") || "dark");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef(null);
@@ -251,6 +253,7 @@ export default function App() {
     setHasStarted(false);
     clearError();
     setActiveReportId(null);
+    setFollowUps([]);
     setActivePage("research");
     setSidebarOpen(false);
   }
@@ -266,6 +269,7 @@ export default function App() {
     clearError(); setIsRunning(true); setHasStarted(true);
     setActivityOpen(false); // activity stays minimized like Claude's
     setActiveReportId(null);
+    setFollowUps([]);
     try {
       const jobId = await startResearch(query);
       closeStreamRef.current = streamResearch(jobId, {
@@ -276,6 +280,7 @@ export default function App() {
         },
         onFinal: (final) => {
           setReport(final.report);
+          if (final.report_id) setActiveReportId(final.report_id);
           setIsRunning(false);
           setHistoryRefreshKey((k) => k + 1);
         },
@@ -296,10 +301,31 @@ export default function App() {
     }
   }
 
+  async function handleFollowUp() {
+    const question = query.trim();
+    if (!question || !activeReportId || followUpLoading) return;
+    clearError();
+    const history = followUps;
+    setFollowUps((prev) => [...prev, { role: "user", content: question }]);
+    setQuery("");
+    setFollowUpLoading(true);
+    try {
+      const answer = await askFollowUp(activeReportId, question, history);
+      setFollowUps((prev) => [...prev, { role: "assistant", content: answer }]);
+    } catch (err) {
+      showError(err.message === "UNAUTHENTICATED"
+        ? "Please sign in to ask follow-up questions."
+        : err.message);
+    } finally {
+      setFollowUpLoading(false);
+    }
+  }
+
   async function handleSelectHistoryReport(reportId) {
     stopStream();
     clearError(); setSteps([]); setHasStarted(true);
     setActiveReportId(reportId);
+    setFollowUps([]);
     setActivePage("research");
     try {
       const r = await fetchReport(reportId);
@@ -552,14 +578,28 @@ export default function App() {
                 </Rise>
               )}
 
+              {followUps.length > 0 && (
+                <Rise className="convo-block" delay={0.12}>
+                  <div className="eyebrow">Follow-up</div>
+                  {followUps.map((turn, i) => (
+                    <div key={i} className={turn.role === "user" ? "followup-q" : "followup-a markdown-body"}>
+                      {turn.role === "user" ? turn.content : turn.content}
+                    </div>
+                  ))}
+                  {followUpLoading && <div className="followup-a">Thinking…</div>}
+                </Rise>
+              )}
+
               {!isRunning && (
                 <Rise className="convo-composer" delay={0.15}>
                   <Composer
                     query={query}
                     setQuery={setQuery}
-                    onSubmit={handleSubmit}
-                    isRunning={isRunning}
-                    placeholder="Ask a follow-up question…"
+                    onSubmit={report && activeReportId ? handleFollowUp : handleSubmit}
+                    isRunning={isRunning || followUpLoading}
+                    placeholder={report && activeReportId
+                      ? "Ask a follow-up about this report…"
+                      : "Ask a follow-up question…"}
                   />
                 </Rise>
               )}

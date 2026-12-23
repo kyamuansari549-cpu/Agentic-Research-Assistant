@@ -52,6 +52,21 @@ export async function deleteReport(reportId) {
   return res.json();
 }
 
+export async function askFollowUp(reportId, question, history) {
+  const res = await fetch(`${API_BASE}/api/reports/${reportId}/follow-up`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ question, history }),
+  });
+  if (res.status === 401) throw new Error("UNAUTHENTICATED");
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Follow-up failed");
+  }
+  const data = await res.json();
+  return data.answer;
+}
+
 export async function startResearch(query) {
   const res = await fetch(`${API_BASE}/api/research`, {
     method: "POST",

@@ -27,6 +27,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.schemas import (
     ResearchRequest, ResearchJobResponse,
+    FollowUpRequest, FollowUpResponse,
     ParaphraseRequest, ParaphraseResponse,
     PlagiarismRequest, PlagiarismResponse,
     AIDetectRequest, AIDetectResponse,
@@ -50,6 +51,7 @@ from app.tools.ai_detector import detect_ai_content
 from app.tools.pdf_parser import parse_pdf, store_pdf_session, get_pdf_session, delete_pdf_session
 from app.tools.gap_finder import find_research_gaps, chat_with_pdf
 from app.tools.summarizer import summarize
+from app.tools.follow_up import answer_follow_up
 
 db.init_db()
 
@@ -256,7 +258,7 @@ async def stream_research(
 
                     if node_name == "finalize":
                         report_text = node_output.get("final_report", "")
-                        db.save_report(
+                        report_id = db.save_report(
                             user_id=user["id"],
                             query=query,
                             report_markdown=report_text,
@@ -264,7 +266,9 @@ async def stream_research(
                         )
                         yield {
                             "event": "final_report",
-                            "data": json.dumps({"report": report_text}),
+                            "data": json.dumps(
+                                {"report": report_text, "report_id": report_id}
+                            ),
                         }
         except asyncio.TimeoutError:
             yield {
@@ -305,6 +309,26 @@ def get_report(report_id: str, user: dict = Depends(get_current_user)):
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     return report
+
+
+@app.post("/api/reports/{report_id}/follow-up", response_model=FollowUpResponse)
+def report_follow_up(
+    report_id: str, req: FollowUpRequest, user: dict = Depends(get_current_user)
+):
+    """Answer a follow-up question grounded only in a saved report."""
+    if not req.question.strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty")
+    _limit_text(req.question, MAX_QUESTION_CHARS, "Question")
+    limit_user(user["id"], "follow-up", max_requests=30)
+    report = db.get_report(user["id"], report_id)
+    if not report:
+        raise HTTPException(status_code=404, detail="Report not found")
+    history = [turn.model_dump() for turn in req.history[-10:]]
+    try:
+        answer = answer_follow_up(report["report_markdown"], req.question, history)
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    return FollowUpResponse(answer=answer)
 
 
 @app.delete("/api/reports/{report_id}")

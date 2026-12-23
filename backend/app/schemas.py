@@ -15,6 +15,20 @@ class ResearchJobResponse(BaseModel):
     job_id: str
 
 
+class FollowUpTurn(BaseModel):
+    role: str          # user | assistant
+    content: str
+
+
+class FollowUpRequest(BaseModel):
+    question: str
+    history: List[FollowUpTurn] = []
+
+
+class FollowUpResponse(BaseModel):
+    answer: str
+
+
 class AgentEvent(BaseModel):
     """
     A single event emitted while the agent graph runs.
