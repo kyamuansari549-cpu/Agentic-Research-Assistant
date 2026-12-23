@@ -14,7 +14,7 @@ flowchart LR
     V -->|Limit reached| D[Draft with review notes]
 ```
 
-The researcher combines web snippets with paper records from Semantic Scholar, arXiv and OpenAlex. It can locate open copies through Unpaywall. Tavily is optional. DuckDuckGo handles web search when Tavily is unavailable.
+The researcher combines web snippets with paper records from Semantic Scholar, arXiv and OpenAlex. It can locate open copies through Unpaywall. Tavily is optional. When Tavily is unavailable, [DDGS](https://pypi.org/project/ddgs/) searches DuckDuckGo and Wikipedia. The [Tavily search API](https://docs.tavily.com/documentation/api-reference/endpoint/search) also supports the optional web-match tool.
 
 The writer cites passages by ID. The application supplies the links. Checks flag unknown IDs, uncited lines and numbers absent from cited passages. A model reviews each draft against those passages. A rejected draft keeps the feedback after the revision limit. Even approved reports can contain errors. Check important claims against the original sources.
 

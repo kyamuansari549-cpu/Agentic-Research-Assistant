@@ -10,11 +10,9 @@ SAMPLE = "This sample has enough characters to be matched with a search engine r
 
 
 def test_all_searches_failed(monkeypatch):
-    from tavily import TavilyClient
-
     monkeypatch.setattr(settings, "tavily_api_key", "fixture")
     monkeypatch.setattr(checker.httpx, "get", Mock(side_effect=TimeoutError))
-    monkeypatch.setattr(TavilyClient, "search", Mock(side_effect=TimeoutError))
+    monkeypatch.setattr(checker.httpx, "post", Mock(side_effect=TimeoutError))
     result = checker.check_plagiarism(SAMPLE)
     assert result["sentences_checked"] == 0
     assert result["originality_score"] is None and result["risk_level"] == "Unknown"
@@ -72,3 +70,34 @@ def test_writing_style_avoids_authorship_claims():
     analysis = detect_ai_content(SAMPLE * 12)
     assert "ai_probability" not in analysis and "verdict" not in analysis
     assert "style_score" in analysis
+
+
+def test_web_fallback_without_real_network(monkeypatch):
+    import httpx
+
+    from app.tools import web_search
+
+    monkeypatch.setattr(settings, "tavily_api_key", "fixture")
+    monkeypatch.setattr(web_search.httpx, "post", Mock(side_effect=httpx.ReadTimeout("timeout")))
+    sample = {"title": "Example", "href": "https://example.test/", "body": "Source passage"}
+    from ddgs.ddgs import DDGS as SearchClient
+
+    search = Mock(return_value=[sample])
+    monkeypatch.setattr(SearchClient, "text", search)
+    assert web_search.web_search("example") == [sample]
+    assert search.call_args.kwargs["backend"] == "duckduckgo,wikipedia"
+
+
+def test_tavily_results_are_normalized(monkeypatch):
+    from app.tools import web_search
+
+    monkeypatch.setattr(settings, "tavily_api_key", "fixture")
+    response = Mock()
+    response.json.return_value = {
+        "results": [{"url": "https://example.test", "content": "Passage"}]
+    }
+    post = Mock(return_value=response)
+    monkeypatch.setattr(web_search.httpx, "post", post)
+    result = web_search.web_search("example")
+    assert result[0]["body"] == "Passage"
+    assert post.call_args.kwargs["timeout"] == 15

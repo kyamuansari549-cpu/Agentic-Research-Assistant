@@ -9,6 +9,7 @@ import httpx
 
 from app.config import settings
 from app.tools.evidence import public_link
+from app.tools.web_search import tavily_search
 
 MIN_SENTENCE_LEN = 40
 MAX_SENTENCES = 6
@@ -56,24 +57,21 @@ def _wikipedia(sentence):
     ]
 
 
-def _tavily(client, sentence, exact):
+def _tavily(sentence, exact):
     query = sentence[:240]
-    response = client.search(
+    rows = tavily_search(
         query=f'"{query}"' if exact else query, max_results=3, include_raw_content=True
     )
     return [
-        (r["url"], (r.get("raw_content") or "") + "\n" + (r.get("content") or ""))
-        for r in response["results"]
+        (r["url"], (r.get("raw_content") or "") + "\n" + (r.get("content") or "")) for r in rows
     ]
 
 
-def _check_one(client, sentence):
+def _check_one(sentence):
     # Search a provider's text directly. Never request a model or search result URL.
     searches = [lambda: _wikipedia(sentence)]
-    if client:
-        searches.extend(
-            [lambda: _tavily(client, sentence, True), lambda: _tavily(client, sentence, False)]
-        )
+    if settings.tavily_api_key:
+        searches.extend([lambda: _tavily(sentence, True), lambda: _tavily(sentence, False)])
     completed = 0
     for lookup in searches:
         try:
@@ -102,13 +100,8 @@ def check_plagiarism(text):
     )
     if not sentences:
         return dict(result, overall_summary="Include at least one sentence of 40 characters.")
-    client = None
-    if settings.tavily_api_key:
-        from tavily import TavilyClient
-
-        client = TavilyClient(api_key=settings.tavily_api_key)
     with ThreadPoolExecutor(max_workers=len(sentences)) as pool:
-        checks = list(pool.map(lambda s: _check_one(client, s), sentences))
+        checks = list(pool.map(_check_one, sentences))
     checked = sum(ok for ok, url in checks)
     matched = [
         {
@@ -124,8 +117,12 @@ def check_plagiarism(text):
         return dict(
             result, overall_summary="Check unavailable. Searches failed. Please try again later."
         )
-    if checked != len(sentences) or not client:
-        reason = "Only Wikipedia was searched." if not client else "Some searches failed."
+    if checked != len(sentences) or not settings.tavily_api_key:
+        reason = (
+            "Only Wikipedia was searched."
+            if not settings.tavily_api_key
+            else "Some searches failed."
+        )
         return dict(
             result, overall_summary=f"Partial check. {reason} {len(matched)} matches found."
         )
