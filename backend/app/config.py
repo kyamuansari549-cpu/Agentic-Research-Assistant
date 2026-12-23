@@ -3,11 +3,13 @@ Central configuration, loaded from environment variables / .env file.
 """
 import secrets
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    nvidia_api_key: SecretStr = SecretStr("")
+    nvidia_research: bool = False
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-20b"
     tavily_api_key: str = ""  # optional -- used as fallback if DDG search fails
@@ -43,6 +45,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_deployment(self):
+        if self.nvidia_research:
+            from urllib.parse import urlsplit
+
+            if urlsplit(self.backend_url).hostname not in {"localhost", "127.0.0.1", "::1"}:
+                raise ValueError("NVIDIA research mode is for local prototypes only.")
+            if not self.nvidia_api_key.get_secret_value().strip():
+                raise ValueError("NVIDIA research mode requires NVIDIA_API_KEY.")
         if len(self.jwt_secret.strip()) < 32:
             if self.backend_url.startswith("https://") or self.jwt_secret:
                 raise ValueError("Set JWT_SECRET to a random value with at least 32 characters.")

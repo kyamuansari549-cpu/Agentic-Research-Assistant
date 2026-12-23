@@ -105,6 +105,12 @@ Under Research method, new reports show each model attempt's provider, outcome a
 
 When Google access and fallback are enabled, research planning, paper selection, chart extraction and line edits prefer GEMINI_HELPER_MODEL (default gemini-3.5-flash-lite). Writing and verification prefer Groq. Set the helper variable to an empty string for Groq-first routing everywhere. Provider pricing settings are per provider, so estimates for multiple models may differ from billing.
 
+### Local NVIDIA research prototype
+
+Set NVIDIA_RESEARCH=true and supply NVIDIA_API_KEY in the local backend environment before startup to route research planning, paper selection, chart data, drafting, corrections and review to nvidia/nemotron-3.5-super-vl-120b-a12b. Use only public test material. Prompts and passages go to NVIDIA. Keep the API bound to loopback and use a loopback BACKEND_URL. The hosted app keeps its current providers. Other tools and follow-ups keep their own providers. See [NVIDIA access terms](https://docs.api.nvidia.com/nim/docs/product).
+
+To run one Deep Research report without signing in, run python -m evaluation.nvidia --research "How does pollution affect the ozone layer?" from backend. This uses live search and multiple model requests, then prints the report, review status and usage. The API key prompt hides typing.
+
 For a separate local prototype test, run python -m evaluation.nvidia from backend in an interactive terminal. It reads NVIDIA_API_KEY from the process environment or prompts without echoing. It sends one fixed route comparison to NVIDIA and reports latency and citation format checks. Use --model to select another available model. This does not measure full report latency or factual accuracy. The deployed app does not use NVIDIA.
 
 The offline evaluation tests eight pairs of hand-written examples. For an optional metered experiment, run `python -m evaluation.run --compare-live comparison.json` with Groq configured. This compares a single writer call against the full workflow on the same fixed evidence. The JSON includes drafts, citation issues, latency, usage and available cost estimates. Check claims against the passages manually. This dataset cannot measure live search quality.

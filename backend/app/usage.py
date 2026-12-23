@@ -56,7 +56,7 @@ class Usage:
     def summary(self):
         with self.lock:
             cost = 0
-            priced = not self.incomplete
+            priced = not self.incomplete and not self.counts["nvidia"]
             for provider in ("groq", "gemini"):
                 if self.counts[provider]:
                     for kind, suffix in (("input", "_in"), ("output", "_out")):
@@ -69,7 +69,7 @@ class Usage:
                 "seconds": round(monotonic() - self.started, 2),
                 "retries": self.counts["retries"],
                 "backoff": round(self.counts["backoff"], 2),
-                "calls": self.counts["groq"] + self.counts["gemini"],
+                "calls": self.counts["groq"] + self.counts["gemini"] + self.counts["nvidia"],
                 "tokens": self.counts["total"] if not self.incomplete else None,
                 "estimated_usd": round(cost, 6) if priced and self.counts["total"] else None,
             }

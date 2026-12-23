@@ -115,3 +115,43 @@ def test_developer_sample():
     result = benchmark(client, "fixture", MODEL)
     assert result["citation_checks_passed"]
     assert "fixture" not in str(result)
+
+
+def test_nvidia_prototype_routes_research_only(monkeypatch, clock):
+    from pydantic import SecretStr
+
+    from app.tools import nvidia
+
+    monkeypatch.setattr(llm.settings, "nvidia_research", True)
+    monkeypatch.setattr(llm.settings, "nvidia_api_key", SecretStr("test-secret"))
+    monkeypatch.setattr(llm, "_call_groq_once", Mock(return_value="default"))
+    post = Mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "test report"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            },
+        )
+    )
+    monkeypatch.setattr(httpx.Client, "post", post)
+    for task in ("planner", "papers", "chart", "writer", "repair", "critic"):
+        assert llm.call_llm("system", "sample", task=task) == "test report"
+    assert llm.call_llm("system", "sample") == "default"
+    assert post.call_count == 6
+    payload = post.call_args.kwargs["json"]
+    assert payload["model"] == nvidia.MODEL == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    assert not payload["chat_template_kwargs"]["enable_thinking"]
+    tracker = usage.current.get()
+    assert tracker.summary()["tokens"] == 90
+    assert tracker.summary()["calls"] == 6
+    assert "test-secret" not in str(tracker.attempts)
+
+
+def test_nvidia_local_guard():
+    from app.config import Settings
+
+    with pytest.raises(ValueError, match="local prototypes"):
+        Settings(nvidia_research=True, backend_url="https://example.org")
+    with pytest.raises(ValueError, match="requires NVIDIA_API_KEY"):
+        Settings(nvidia_research=True, nvidia_api_key="", backend_url="http://localhost:8000")

@@ -8,6 +8,7 @@ import httpx
 from groq import APIConnectionError, APIStatusError, APITimeoutError, Groq
 
 from app.config import settings
+from app.tools import nvidia
 from app.usage import current
 
 _groq_client = (
@@ -123,9 +124,52 @@ def _fallback_ready() -> bool:
     return bool(settings.llm_fallback_enabled and settings.google_api_key)
 
 
+def _prototype_research(system_prompt, user_prompt, temperature, task):
+    tracker = current.get()
+    if tracker:
+        tracker.before_call()
+    started = time.monotonic()
+    result = "failed"
+    try:
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        with httpx.Client(timeout=60.0) as client:
+            answer, usage = nvidia.complete(
+                client,
+                settings.nvidia_api_key.get_secret_value().strip(),
+                nvidia.MODEL,
+                messages,
+                temperature,
+                4096 if task == "writer" else 2048,
+            )
+        if tracker:
+            tracker.record("nvidia", usage.get("prompt_tokens"), usage.get("completion_tokens"))
+        result = "ok"
+        return answer
+    except httpx.TimeoutException:
+        result = "timeout"
+        raise RuntimeError("NVIDIA request timed out.") from None
+    except (httpx.HTTPError, KeyError, ValueError, IndexError, TypeError, AttributeError):
+        raise RuntimeError("NVIDIA request failed or returned an invalid response.") from None
+    finally:
+        if tracker:
+            tracker.record_attempt("nvidia", result, time.monotonic() - started, nvidia.MODEL)
+
+
 def call_llm(
     system_prompt: str, user_prompt: str, temperature: float = 0.3, *, task="default"
 ) -> str:
+    if settings.nvidia_research and task in {
+        "planner",
+        "papers",
+        "chart",
+        "writer",
+        "repair",
+        "critic",
+    }:
+        return _prototype_research(system_prompt, user_prompt, temperature, task)
     if _groq_client is None:
         raise RuntimeError(
             "GROQ_API_KEY is not set. Copy backend/.env.example to backend/.env "
