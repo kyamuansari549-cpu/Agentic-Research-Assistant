@@ -189,6 +189,50 @@ def _prototype_research(system_prompt, user_prompt, temperature, task):
             tracker.record_attempt("nvidia", result, time.monotonic() - started, nvidia.MODEL)
 
 
+def _cloudflare_ready() -> bool:
+    return bool(
+        settings.cloudflare_account_id.strip()
+        and settings.cloudflare_api_token.strip()
+    )
+
+
+def _call_cloudflare_once(system_prompt, user_prompt, temperature, max_tokens):
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{settings.cloudflare_account_id.strip()}/ai/v1/chat/completions"
+    )
+    try:
+        resp = httpx.post(
+            url,
+            headers={"Authorization": f"Bearer {settings.cloudflare_api_token.strip()}"},
+            json={
+                "model": settings.cloudflare_model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+            },
+            timeout=httpx.Timeout(60.0, connect=5.0),
+        )
+    except httpx.TimeoutException as exc:
+        raise _TransientLLMError("cloudflare", "timeout") from exc
+    except httpx.TransportError as exc:
+        raise _TransientLLMError("cloudflare", "connection error") from exc
+    if resp.status_code != 200:
+        raise _TransientLLMError(
+            "cloudflare", resp.status_code, _retry_after(resp.headers)
+        )
+    try:
+        answer = resp.json()["choices"][0]["message"]["content"].strip()
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise _TransientLLMError("cloudflare", "invalid response") from exc
+    if not answer:
+        raise _TransientLLMError("cloudflare", "empty response")
+    return answer
+
+
 def call_llm(
     system_prompt: str, user_prompt: str, temperature: float = 0.3, *, task="default"
 ) -> str:
@@ -212,6 +256,8 @@ def call_llm(
         providers.append("gemini")
         if helper and task in HELPER_TASKS and "groq" in providers:
             providers.reverse()
+    if _cloudflare_ready():
+        providers.append("cloudflare")
     if not providers:
         raise RuntimeError(
             "No LLM provider is configured. Set GROQ_API_KEY or GOOGLE_API_KEY "
@@ -228,7 +274,11 @@ def call_llm(
         now = time.monotonic()
         # The task default wins ties. A slow fallback may already have consumed Groq's wait.
         def cooldown_key(name):
-            model = settings.groq_model if name == "groq" else gemini_model
+            model = {
+                "groq": settings.groq_model,
+                "gemini": gemini_model,
+                "cloudflare": settings.cloudflare_model,
+            }[name]
             return f"{name}:{model}"
 
         provider = min(
@@ -244,10 +294,17 @@ def call_llm(
         started = time.monotonic()
         result = "failed"
         try:
+            cap = TASK_OUTPUT_CAPS.get(task, 3000)
             if provider == "groq":
-                answer = _call_groq_once(system_prompt, user_prompt, temperature, TASK_OUTPUT_CAPS.get(task, 3000))
+                answer = _call_groq_once(system_prompt, user_prompt, temperature, cap)
+            elif provider == "gemini":
+                answer = _call_gemini_once(
+                    system_prompt, user_prompt, temperature, gemini_model, cap
+                )
             else:
-                answer = _call_gemini_once(system_prompt, user_prompt, temperature, gemini_model, TASK_OUTPUT_CAPS.get(task, 3000))
+                answer = _call_cloudflare_once(
+                    system_prompt, user_prompt, temperature, cap
+                )
             result = "ok"
             return answer
         except _TransientLLMError as exc:
@@ -261,7 +318,11 @@ def call_llm(
         finally:
             seconds = time.monotonic() - started
             if tracker:
-                model = settings.groq_model if provider == "groq" else gemini_model
+                model = {
+                    "groq": settings.groq_model,
+                    "gemini": gemini_model,
+                    "cloudflare": settings.cloudflare_model,
+                }[provider]
                 tracker.record_attempt(provider, result, seconds, model)
             print(f"[llm] {provider} {result} after {seconds:.2f}s", flush=True)
 
