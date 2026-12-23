@@ -9,7 +9,10 @@ onboarding@resend.dev sender works immediately for testing/small projects).
 If RESEND_API_KEY isn't set, sending is silently skipped rather than
 raising -- a missing email key should never break login.
 """
+from html import escape
+
 import httpx
+
 from app.config import settings
 
 RESEND_URL = "https://api.resend.com/emails"
@@ -20,7 +23,7 @@ def send_welcome_email(to_email: str, name: str) -> None:
         print("[email] RESEND_API_KEY not set -- skipping welcome email", flush=True)
         return
 
-    first_name = (name or "there").split(" ")[0]
+    first_name = escape((name or "there").split(" ")[0])
 
     html_body = f"""
     <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto;">
@@ -54,7 +57,7 @@ def send_welcome_email(to_email: str, name: str) -> None:
             timeout=10,
         )
         if response.status_code >= 400:
-            print(f"[email] Resend error {response.status_code}: {response.text}", flush=True)
+            print(f"[email] Resend error {response.status_code}", flush=True)
     except Exception as exc:  # noqa: BLE001
         # Never let an email failure break the login flow.
-        print(f"[email] failed to send welcome email: {exc}", flush=True)
+        print(f"[email] failed to send welcome email: {type(exc).__name__}", flush=True)

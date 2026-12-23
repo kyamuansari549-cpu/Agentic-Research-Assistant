@@ -7,11 +7,14 @@ follow-up questions.
 import io
 import time
 import uuid
+from threading import RLock
+
 from pypdf import PdfReader
 
 # In-memory store: {session_id: {"filename": str, "text": str,
 #                                "user_id": str, "created_at": float}}
 # Good enough for a demo; swap for Redis/DB in production.
+_lock = RLock()
 _pdf_sessions: dict[str, dict] = {}
 
 # Sessions expire after 2 hours and the store is capped at 50 entries --
@@ -39,8 +42,14 @@ def parse_pdf(file_bytes: bytes, filename: str) -> str:
     """
     reader = PdfReader(io.BytesIO(file_bytes))
     pages = []
+    size = 0
+    if len(reader.pages) > 500:
+        raise ValueError("Choose a PDF with at most 500 pages.")
     for i, page in enumerate(reader.pages):
         text = page.extract_text() or ""
+        size += len(text)
+        if size > 1_000_000:
+            raise ValueError("The document exceeds one million readable characters.")
         if text.strip():
             pages.append(f"--- Page {i + 1} ---\n{text.strip()}")
     if not pages:
@@ -58,17 +67,18 @@ def store_pdf_session(filename: str, text: str, user_id: str) -> str:
     expires after PDF_SESSION_TTL_SECONDS, and the store is capped so
     memory can't grow without bound.
     """
-    _evict_expired()
-    if len(_pdf_sessions) >= PDF_SESSION_MAX_ENTRIES:
-        oldest = min(_pdf_sessions, key=lambda k: _pdf_sessions[k]["created_at"])
-        _pdf_sessions.pop(oldest, None)
-    session_id = uuid.uuid4().hex[:16]
-    _pdf_sessions[session_id] = {
-        "filename": filename,
-        "text": text,
-        "user_id": user_id,
-        "created_at": time.time(),
-    }
+    with _lock:
+        _evict_expired()
+        if len(_pdf_sessions) >= PDF_SESSION_MAX_ENTRIES:
+            oldest = min(_pdf_sessions, key=lambda k: _pdf_sessions[k]["created_at"])
+            _pdf_sessions.pop(oldest, None)
+        session_id = uuid.uuid4().hex[:16]
+        _pdf_sessions[session_id] = {
+            "filename": filename,
+            "text": text,
+            "user_id": user_id,
+            "created_at": time.time(),
+        }
     return session_id
 
 
@@ -78,8 +88,9 @@ def get_pdf_session(session_id: str, user_id: str | None = None) -> dict | None:
     Returns None if not found, expired, or (when *user_id* is given)
     owned by a different user.
     """
-    _evict_expired()
-    session = _pdf_sessions.get(session_id)
+    with _lock:
+        _evict_expired()
+        session = _pdf_sessions.get(session_id)
     if not session:
         return None
     if user_id is not None and session.get("user_id") != user_id:
@@ -89,4 +100,5 @@ def get_pdf_session(session_id: str, user_id: str | None = None) -> dict | None:
 
 def delete_pdf_session(session_id: str) -> None:
     """Remove a session once the user is done."""
-    _pdf_sessions.pop(session_id, None)
+    with _lock:
+        _pdf_sessions.pop(session_id, None)

@@ -25,7 +25,7 @@ function ErrMsg({ msg }) {
 function CopyBtn({ text }) {
   const [copied, setCopied] = useState(false);
   return (
-    <button className="copy-btn" onClick={() => {
+    <button type="button" className="copy-btn" onClick={() => {
       navigator.clipboard.writeText(text).then(() => {
         setCopied(true); setTimeout(() => setCopied(false), 2000);
       });
@@ -175,14 +175,17 @@ function Plagiarism() {
       {result && (
         <div className="result-box">
           <div className="metrics-row">
-            <div className="metric">
-              <span className="metric-value">{result.originality_score ?? "—"}<span className="metric-unit">/100</span></span>
-              <span className="metric-label">Originality</span>
-            </div>
-            <div className="metric">
-              <span className={`badge ${riskCls}`}>{result.risk_level}</span>
-              <span className="metric-label">Risk Level</span>
-            </div>
+            {result.originality_score != null && <>
+              <div className="metric">
+                <span className="metric-value">{result.originality_score}<span className="metric-unit">/100</span></span>
+                <span className="metric-label">Unmatched sample</span>
+              </div>
+              <div className="metric">
+                <span className={riskCls}>{result.risk_level}</span>
+                <span className="metric-label">Match risk</span>
+              </div>
+            </>}
+            <span>{result.sentences_checked} of {result.sentences_sampled} checks complete</span>
           </div>
           <p className="result-text">{result.overall_summary}</p>
           {result.suspicious_segments?.length > 0 && (
@@ -212,7 +215,7 @@ function Plagiarism() {
   );
 }
 
-// ─── 3. AI Detection ───────────────────────────────────────────────
+// ─── 3. Writing Style ───────────────────────────────────────────────
 
 function AIDetect() {
   const [text, setText] = useState("");
@@ -228,32 +231,23 @@ function AIDetect() {
     finally { setLoading(false); }
   }
 
-  const vCls = result ? {
-    "Human-written": "badge--green", "Likely Human": "badge--green",
-    "Mixed": "badge--yellow", "Likely AI": "badge--red", "AI-generated": "badge--red",
-  }[result.verdict] || "" : "";
-
   return (
     <form onSubmit={run} className="tool-form">
       <label className="tool-label">Text to analyse</label>
       <UploadBar onText={setText} disabled={loading} />
       <textarea className="tool-textarea" rows={8}
-        placeholder="Paste text to check for AI content…"
+        placeholder="Paste text to check for style patterns…"
         value={text} onChange={e => setText(e.target.value)} disabled={loading} />
       <button type="submit" className="primary-btn" disabled={loading || !text.trim()}>
-        {loading ? <><Spinner /> Detecting…</> : "Detect AI Content"}
+        {loading ? <><Spinner /> Analyzing…</> : "Analyze writing style"}
       </button>
       <ErrMsg msg={err} />
       {result && (
         <div className="result-box">
           <div className="metrics-row">
             <div className="metric">
-              <span className="metric-value">{result.ai_probability ?? "—"}<span className="metric-unit">%</span></span>
-              <span className="metric-label">AI Probability</span>
-            </div>
-            <div className="metric">
-              <span className={`badge ${vCls}`}>{result.verdict}</span>
-              <span className="metric-label">Verdict</span>
+              <span className="metric-value">{result.style_score ?? "—"}<span className="metric-unit">/100</span></span>
+              <span className="metric-label">Style repetition index</span>
             </div>
           </div>
           <p className="result-text">{result.overall_summary}</p>
@@ -310,7 +304,7 @@ function PDFChat() {
     setChatLoading(true);
     try {
       const d = await chatWithPDF(session.session_id, q);
-      setHistory(h => [...h, { role: "assistant", content: d.answer }]);
+      setHistory(h => [...h, { role: "assistant", content: d.answer, pages: d.pages, partial: d.partial }]);
     } catch (e) {
       setHistory(h => [...h, { role: "error", content: e.message }]);
     } finally {
@@ -357,7 +351,12 @@ function PDFChat() {
             {history.map((m, i) => (
               <div key={i} className={`chat-msg chat-msg--${m.role}`}>
                 {m.role === "assistant"
-                  ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
+                  ? <>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: () => null }}>{m.content}</ReactMarkdown>
+                    <small className="page-context">
+                      {m.partial ? "Selected excerpts from pages " : "Document pages "}{m.pages.join(", ")}
+                    </small>
+                  </>
                   : <p>{m.content}</p>}
               </div>
             ))}

@@ -1,7 +1,7 @@
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";
 
 function authHeaders() {
-  const token = localStorage.getItem("token");
+  const token = sessionStorage.getItem("token");
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -56,7 +56,7 @@ export async function askFollowUp(reportId, question, history) {
   const res = await fetch(`${API_BASE}/api/reports/${reportId}/follow-up`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
-    body: JSON.stringify({ question, history }),
+    body: JSON.stringify({ question, history: history.slice(-10) }),
   });
   if (res.status === 401) throw new Error("UNAUTHENTICATED");
   if (!res.ok) {
@@ -74,42 +74,63 @@ export async function startResearch(query) {
     body: JSON.stringify({ query }),
   });
   if (res.status === 401) throw new Error("UNAUTHENTICATED");
-  if (!res.ok) throw new Error("Failed to start research job");
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || "Failed to start research job");
+  }
   const data = await res.json();
   return data.job_id;
 }
 
-// Opens an SSE connection and calls onStep for every agent_step event,
-// onFinal once when the final_report event arrives.
-// EventSource can't send custom headers, so the JWT goes in the URL
-// as a query param instead (see get_current_user_from_query_or_header
-// on the backend).
-export function streamResearch(jobId, { onStep, onFinal, onError }) {
-  const token = localStorage.getItem("token") || "";
-  const source = new EventSource(
-    `${API_BASE}/api/research/${jobId}/stream?token=${encodeURIComponent(token)}`
-  );
+export function cancelResearch(id) {
+  return fetch(`${API_BASE}/api/research/${encodeURIComponent(id)}`, {
+    method: "DELETE", headers: authHeaders(),
+  }).catch(() => {});
+}
 
-  source.addEventListener("agent_step", (e) => {
-    onStep(JSON.parse(e.data));
-  });
-
-  source.addEventListener("final_report", (e) => {
-    onFinal(JSON.parse(e.data));
-    source.close();
-  });
-
-  source.onerror = () => {
-    onError?.();
-    source.close();
-  };
-
-  return () => source.close();
+// The API only writes one JSON data line per event. Use authenticated fetch
+// so credentials never travel in a stream URL. Reopening replays the same job.
+export function streamResearch(jobId, { onStep, onFinal, onError, onReset }) {
+  const controller = new AbortController();
+  async function read() {
+    try {
+      const res = await fetch(`${API_BASE}/api/research/${encodeURIComponent(jobId)}/stream`, {
+        headers: authHeaders(), signal: controller.signal,
+      });
+      if (res.status === 401) return onError("Your session expired. Sign in again.");
+      if (res.status === 404) return onError("This report job expired. Start a new search.");
+      if (!res.ok) throw new Error();
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "";
+      while (!controller.signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value;
+        const events = buffer.split(/\r?\n\r?\n/);
+        buffer = events.pop();
+        for (const block of events) {
+          const event = /^event: (.+)$/m.exec(block)?.[1];
+          const raw = /^data: (.+)$/m.exec(block)?.[1];
+          if (!raw || controller.signal.aborted) continue;
+          const data = JSON.parse(raw);
+          if (event === "reset") onReset();
+          if (event === "agent_step") onStep(data);
+          if (event === "failed") return onError(data.message);
+          if (event === "final_report") return onFinal(data);
+        }
+      }
+    } catch {
+      // A closed connection leaves the durable job intact.
+    }
+    if (!controller.signal.aborted) onError("Connection interrupted. Reconnect to this report.", true);
+  }
+  read();
+  return () => controller.abort();
 }
 
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Tools API — Paraphrase, Plagiarism, AI Detect, PDF, Summarize, Gaps
+// Tools API — Paraphrase, Plagiarism, Writing Style, PDF, Summarize, Gaps
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function paraphraseText(text, style = "academic") {
@@ -149,7 +170,7 @@ export async function detectAIContent(text) {
   if (res.status === 401) throw new Error("UNAUTHENTICATED");
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "AI detection failed");
+    throw new Error(err.detail || "Style analysis failed");
   }
   return res.json();
 }

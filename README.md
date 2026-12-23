@@ -1,115 +1,107 @@
-# Agentic Research & Report Assistant
+# Agentic Research Assistant
 
-A multi-agent system that takes a broad research question and produces a
-cited, structured report — with a **self-correcting loop**: a Critic agent
-reviews the draft and can send it back for another research pass before
-approving it.
+Ask a research question, inspect the passages behind an answer and follow up on a saved report. The application uses React, FastAPI and LangGraph.
 
-Built to demonstrate real agentic AI patterns (planning, tool use, code
-execution, self-critique) rather than a single prompt-response wrapper
-around an LLM API.
+![Research workspace with a local sample account](docs/workspace.png)
 
-```
-                ┌───────────┐
-   query ─────► │  Planner  │
-                └─────┬─────┘
-                      ▼
-                ┌───────────┐
-        ┌─────► │Researcher │  (web search + summarize, per sub-task)
-        │       └─────┬─────┘
-        │             ▼
-        │       ┌───────────┐
-        │       │   Coder   │  (writes + RUNS python for charts/analysis)
-        │       └─────┬─────┘
-        │             ▼
-        │       ┌───────────┐
-        │       │  Writer   │  (drafts the report)
-        │       └─────┬─────┘
-        │             ▼
-        │       ┌───────────┐
-        │ REVISE│  Critic   │
-        └───────┤(approve or│
-                │  revise?) │
-                └─────┬─────┘
-                      │ APPROVE
-                      ▼
-                 ┌──────────┐
-                 │ Finalize │──► final_report (streamed to UI)
-                 └──────────┘
+## How a report is built
+
+```mermaid
+flowchart LR
+    P[Plan] --> R[Retrieve in parallel] --> C[Prepare chart data] --> W[Write with source IDs] --> V[Check citations and review]
+    V -->|Revise| R
+    V -->|Approved| A[Reviewed report]
+    V -->|Limit reached| D[Draft with review notes]
 ```
 
-## Stack
+The researcher combines web snippets with paper records from Semantic Scholar, arXiv and OpenAlex. It can locate open copies through Unpaywall. Tavily is optional. DuckDuckGo handles web search when Tavily is unavailable.
 
-- **Backend:** FastAPI, LangGraph (agent orchestration as a state graph),
-  Groq (fast free-tier LLM inference), DuckDuckGo Search (no API key
-  needed), Server-Sent Events for live streaming of agent activity.
-- **Frontend:** React + Vite, plain CSS (no framework), live "flight
-  recorder" timeline of what each agent is doing, rendered markdown report
-  with any generated chart.
+The writer cites passages by ID. The application supplies the links. Checks flag unknown IDs, uncited lines and numbers absent from cited passages. A model reviews each draft against those passages. A rejected draft keeps the feedback after the revision limit. Even approved reports can contain errors. Check important claims against the original sources.
 
-## Why this project is a good interview talking point
+The chart agent proposes bounded JSON. A fixed Matplotlib renderer checks labels, values and source IDs before producing a PNG. It cannot execute model-written Python.
 
-- **It's a real agent loop, not a chain.** The Critic → Researcher edge is
-  a *conditional* edge in the LangGraph graph — the path through the system
-  is decided at runtime, bounded by `MAX_REVISION_CYCLES` so it can't loop
-  forever. This is the detail most "agent" student projects skip.
-- **The Coder agent actually executes code** in a subprocess sandbox
-  (`app/tools/code_executor.py`), not just prints code as text — you can
-  speak to real design trade-offs (timeouts, isolation, what a production
-  sandbox would add: containers, no filesystem/network access, resource
-  limits).
-- **Everything is grounded**, not hallucinated: the Researcher summarizes
-  only from retrieved search snippets, and the Writer is explicitly told
-  not to invent facts. Good springboard to talk about grounding/RAG
-  concepts you already know from your other project.
-- **Resilient tool use**: the search tool prefers Tavily (a reliable API
-  built for LLM agents) when a key is configured, and falls back to
-  DuckDuckGo otherwise — worth mentioning if asked about failure handling,
-  since free DDG scraping is known to rate-limit/block unpredictably.
-- **Streaming architecture**: SSE was chosen over polling so the frontend
-  reflects agent state live — worth explaining the trade-off vs WebSockets
-  (SSE is simpler/one-directional, which is all this needs).
+![Sample report with unresolved reviewer concerns](docs/review.png)
 
-## Setup
+Both screenshots use a local test account and synthetic evidence. In this example, two panels are reported at 18% and 22%. The critic requests independent replication. Reopening the draft preserves that concern.
 
-### Backend
-```bash
+## Local setup
+
+Use Python 3.11 and Node.js 22. Start with two terminals at the repository root.
+
+### 1. Set up the API
+
+```sh
 cd backend
-python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env
-# edit .env and paste a free key from https://console.groq.com
-uvicorn app.main:app --reload --port 8000
+python -m venv .venv
 ```
 
-### Frontend
-```bash
+Activate the environment with `.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` in Bash. Install the requirements and generate a private signing secret.
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Copy `backend/.env.example` to `backend/.env` if you have no existing configuration. Paste the generated value into `JWT_SECRET`. Configure these settings privately.
+
+| Setting | Purpose |
+| --- | --- |
+| `GROQ_API_KEY` | Primary model for reports. Choose a supported model from the [Groq catalog](https://console.groq.com/docs/models). |
+| `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` | Required for sign-in. Use a Google OAuth web client and register `http://localhost:8000/auth/callback` as its redirect URI. Add your account as a test user when necessary. |
+| `DATABASE_URL` | Defaults to `sqlite:///data.db` in the backend directory. Use a PostgreSQL URL beginning with `postgresql://` for hosted deployments. |
+| `TAVILY_API_KEY` | Enables Tavily retrieval and complete web-match scoring. Wikipedia-only checks report partial results. |
+| `GOOGLE_API_KEY` | Optional image transcription and Gemini fallback. This key is separate from Google sign-in. See [Google's model list](https://aistudio.google.com/docs/models). |
+| `SEMANTICSCHOLAR_API_KEY`, `UNPAYWALL_EMAIL`, `RESEND_API_KEY` | Optional paper search, open-access lookup and welcome email integrations. |
+
+From the backend directory, start the API.
+
+```sh
+python -m uvicorn app.main:app --reload --port 8000
+```
+
+Check [API health](http://localhost:8000/api/health). This confirms the API is running. Provider access requires separate configuration.
+
+### 2. Start the website
+
+In the second terminal, from the repository root, run
+
+```sh
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Open http://localhost:5173, enter a research question (e.g. *"Analyze the
-competitive landscape for EV startups in India"*), and watch the agents work.
+Open [the workspace](http://localhost:5173), sign in with Google and submit a question. The frontend uses `http://localhost:8000` for API calls by default. Set `VITE_API_BASE` at build time to change it. Keep private keys on the backend.
 
-## Security notes (for your interview / viva)
+## Working with results
 
-This is a portfolio-grade sandbox, not production-grade. If asked "how
-would you harden this":
-- Run the Coder agent's code in a container (Docker/gVisor/Firecracker)
-  with no network access and a read-only filesystem, not a bare subprocess.
-- Rate-limit and auth-gate the `/api/research` endpoint.
-- Move the in-memory job store to Redis so jobs survive a restart and can
-  scale across multiple backend instances.
-- Add a max-token / cost budget per job since every research question fans
-  out into several LLM calls.
+- Expand **Source passages** to compare a claim with its snippet or abstract. Use Print / Save PDF to open the browser print dialog.
+- **PDF Chat** searches overlapping passages from readable pages. Large documents use selected excerpts. The interface lists pages supplied to the model.
+- **Writing Style** describes English sentence uniformity, selected phrases and transitions. It cannot establish authorship.
+- **Plagiarism Check** searches up to six long sentences. A complete score represents the unmatched fraction of the sample. Partial checks show coverage and available matches. Legitimate quotations can match.
+- **Paraphrase**, **Summarize** and **Research Gaps** also accept PDF or image text. The interface indicates when extracted text exceeds 20,000 characters.
 
-## Possible extensions
+## Verification without accounts
 
-- Swap DuckDuckGo for Tavily or a real search API for more reliable results.
-- Let the Planner's sub-tasks run in parallel (LangGraph supports fan-out/
-  fan-in) instead of sequentially, for faster responses.
-- Add a PDF export of the final report (reuse the `pdf` skill / a library
-  like `reportlab` or `weasyprint`).
-- Persist past reports so a user can browse research history.
+Install the development requirements above. In the frontend directory, run `npm ci` and `npm run build`. Leave ports 5173 and 8000 free. From the backend directory with the virtual environment active, run
+
+```sh
+python -m ruff check .
+python -m pytest -q
+python -m evaluation.run
+python -m playwright install chromium
+```
+
+To include the browser test, set `$env:RUN_BROWSER="1"` in PowerShell or `export RUN_BROWSER=1` in Bash, then run `python -m pytest -q` again. This uses a temporary SQLite file, a local account and controlled provider responses. GitHub Actions also checks a disposable PostgreSQL instance.
+
+The offline evaluation tests eight pairs of hand-written examples. For an optional metered experiment, run `python -m evaluation.run --compare-live comparison.json` with Groq configured. This compares a single writer call against the full workflow on the same fixed evidence. The JSON includes drafts, citation issues, latency, usage and available cost estimates. Check claims against the passages manually. This dataset cannot measure live search quality.
+
+## Deployment and upgrades
+
+- Deploy the matching frontend and backend together. Set `FRONTEND_URL`, `BACKEND_URL`, `ALLOWED_ORIGINS`, the Google callback, the frontend API base and the `connect-src` policy in `frontend/vercel.json` for your domains. HTTPS deployments require a private signing secret of at least 32 characters and PostgreSQL.
+- Back up the database before upgrading. Startup adds the job table, indexes and a nullable metadata column to reports. Older reports remain readable with unknown review status. Sign in again after upgrading.
+- A research submission enqueues work. Reloading the same tab reconnects to its pending job. Stopping cancels the database job. An outstanding provider call may finish but cannot save a cancelled report. Workers reclaim abandoned jobs after 240 seconds and restart from planning, which may incur extra usage.
+- Set `JOB_WORKERS` from 1 to 4 per API process. Use one API process for consistent in-memory PDF sessions and rate limits. Each step has a 150-second timeout. The default revision limit is one.
+- `MAX_JOB_TOKENS` is a soft budget checked before model calls. In-flight requests can exceed it. Set the optional per-million prices in `.env.example` to estimate usage costs. Estimates exclude search, hosting and unsuccessful requests.
+
+Read the [operational safeguards and limits](SECURITY_AUDIT_REPORT.md) before inviting users.

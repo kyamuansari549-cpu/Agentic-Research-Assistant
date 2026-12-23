@@ -11,12 +11,13 @@ Groq-only retries (same resilience, one provider).
 import time
 
 import httpx
-from groq import Groq, APIStatusError
+from groq import APIConnectionError, APIStatusError, Groq
 
 from app.config import settings
+from app.usage import current
 
 _groq_client = (
-    Groq(api_key=settings.groq_api_key, timeout=30.0, max_retries=2)
+    Groq(api_key=settings.groq_api_key, timeout=30.0, max_retries=0)
     if settings.groq_api_key
     else None
 )
@@ -55,15 +56,20 @@ def _call_groq_once(system_prompt: str, user_prompt: str, temperature: float) ->
                 {"role": "user", "content": user_prompt},
             ],
         )
+        if tracker := current.get():
+            tracker.record("groq", getattr(response.usage, "prompt_tokens", None),
+                           getattr(response.usage, "completion_tokens", None))
         return response.choices[0].message.content.strip()
+    except APIConnectionError as exc:
+        raise _TransientLLMError("groq", 503) from exc
     except APIStatusError as exc:
         # RateLimitError (429) is a subclass of APIStatusError, so this
         # covers both 429 and 5xx (overload / internal errors). Anything
         # else (401 bad key, 400 bad request, 404 retired model) is
         # non-transient: fail fast so the real cause surfaces.
         if exc.status_code == 429 or exc.status_code in (500, 502, 503, 529):
-            raise _TransientLLMError("groq", exc.status_code, str(exc)) from exc
-        raise
+            raise _TransientLLMError("groq", exc.status_code) from exc
+        raise RuntimeError(f"Groq request failed (HTTP {exc.status_code}).") from exc
 
 
 def _call_gemini_once(system_prompt: str, user_prompt: str, temperature: float) -> str:
@@ -75,20 +81,29 @@ def _call_gemini_once(system_prompt: str, user_prompt: str, temperature: float) 
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         "generationConfig": {"temperature": temperature},
     }
-    resp = httpx.post(url, headers=headers, json=body, timeout=30.0)
+    try:
+        resp = httpx.post(url, headers=headers, json=body, timeout=30.0)
+    except httpx.TransportError as exc:
+        raise _TransientLLMError("gemini", 503) from exc
     if resp.status_code in _TRANSIENT_CODES:
-        raise _TransientLLMError("gemini", resp.status_code, resp.text)
+        raise _TransientLLMError("gemini", resp.status_code)
     if resp.status_code != 200:
         # Non-transient (bad key, retired model, bad request): fail fast so
         # the real cause surfaces instead of being retried blindly.
         raise RuntimeError(
-            f"Gemini request failed (HTTP {resp.status_code}): {resp.text[:400]}"
+            f"Gemini request failed (HTTP {resp.status_code})."
         )
     try:
-        text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+        data = resp.json()
+        if tracker := current.get():
+            meta = data.get("usageMetadata", {})
+            inputs = meta.get("promptTokenCount")
+            total = meta.get("totalTokenCount")
+            tracker.record("gemini", inputs, total - inputs if total and inputs else None)
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
     except (KeyError, IndexError, ValueError) as exc:
         raise RuntimeError(
-            f"Gemini returned an unexpected response: {resp.text[:400]}"
+            "Gemini returned an unexpected response."
         ) from exc
     return text.strip()
 
@@ -122,6 +137,8 @@ def call_llm(system_prompt: str, user_prompt: str, temperature: float = 0.3) -> 
                 flush=True,
             )
             time.sleep(wait)
+        if tracker := current.get():
+            tracker.before_call()
         provider = providers[attempt % len(providers)]
         try:
             if provider == "groq":

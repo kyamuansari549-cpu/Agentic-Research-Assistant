@@ -1,0 +1,67 @@
+[
+  {
+    "question": "Which route is shorter and how long is it?",
+    "passages": [
+      "The amber route covers 7 km.",
+      "The blue route covers 12 km."
+    ],
+    "expected": "Amber is shorter at 7 km. [S1] [S2]",
+    "bad": "Amber covers 12 km. [S1]"
+  },
+  {
+    "question": "How many readers participated?",
+    "passages": [
+      "A total of 1,200 readers participated."
+    ],
+    "expected": "The total was 1200 readers. [S1]",
+    "bad": "The total was 2000 readers. [S1]"
+  },
+  {
+    "question": "What was the recorded change?",
+    "passages": [
+      "The annual change was 6.5%."
+    ],
+    "expected": "The annual change was 6.5%. [S1]",
+    "bad": "The change was 6.5%. [S9]"
+  },
+  {
+    "question": "Which district has a cycle path?",
+    "passages": [
+      "The western district added a cycle path."
+    ],
+    "expected": "The western district has a cycle path. [S1]",
+    "bad": "The western district added a cycle path."
+  },
+  {
+    "question": "When did the library reopen?",
+    "passages": [
+      "The library reopened in 2019."
+    ],
+    "expected": "The library reopened in 2019. [S1]",
+    "bad": "The [library](https://invented.example/library) reopened in 2019. [S1]"
+  },
+  {
+    "question": "नई सेवा कब शुरू हुई?",
+    "passages": [
+      "नई सेवा 2022 में शुरू हुई।"
+    ],
+    "expected": "सेवा 2022 में शुरू हुई। [S1]",
+    "bad": "सेवा 2021 में शुरू हुई। [S1]"
+  },
+  {
+    "question": "What colour was observed?",
+    "passages": [
+      "The sample was green."
+    ],
+    "expected": "The sample was green. [S1]",
+    "bad": "The sample was green. [S1]\nIt was tested twice."
+  },
+  {
+    "question": "What was the measured temperature?",
+    "passages": [
+      "The lowest reading was -6 degrees."
+    ],
+    "expected": "The lowest reading was -6 degrees. [S1]",
+    "bad": "The lowest reading was 6 degrees. [S1]"
+  }
+]

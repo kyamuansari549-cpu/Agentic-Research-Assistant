@@ -1,12 +1,6 @@
-"""
-Persistence layer — Postgres (Supabase) in production, SQLite locally.
+"""SQLite for local development and explicit PostgreSQL for deployed instances."""
 
-Auto-detects which to use:
-  - If DATABASE_URL starts with "postgresql" AND the host is reachable
-    → uses Postgres via psycopg2 (production / Render + Supabase)
-  - Otherwise → falls back to a local SQLite file (data.db) so the
-    app works offline / without Supabase configured
-"""
+import json
 import sqlite3
 import time
 import uuid
@@ -16,21 +10,7 @@ from app.config import settings
 
 # ── Driver detection ──────────────────────────────────────────────────────────
 
-def _use_postgres() -> bool:
-    """Return True only if DATABASE_URL looks like Postgres AND we can import psycopg2."""
-    url = settings.database_url or ""
-    if not url.startswith("postgresql"):
-        return False
-    try:
-        import psycopg2  # noqa: F401
-        return True
-    except ImportError:
-        return False
-
-USE_POSTGRES = _use_postgres()
-
-# ── Postgres helpers ──────────────────────────────────────────────────────────
-
+USE_POSTGRES = settings.database_url.startswith("postgresql://")
 if USE_POSTGRES:
     import psycopg2
     import psycopg2.extras
@@ -55,11 +35,14 @@ if USE_POSTGRES:
 
 else:
     import os
-    _DB_PATH = os.path.join(os.path.dirname(__file__), "..", "data.db")
+
+    if not settings.database_url.startswith("sqlite:///"):
+        raise ValueError("Use sqlite:///path or postgresql:// in DATABASE_URL.")
+    _DB_PATH = os.path.join(os.path.dirname(__file__), "..", settings.database_url[10:])
 
     @contextmanager
     def get_conn():
-        conn = sqlite3.connect(_DB_PATH)
+        conn = sqlite3.connect(_DB_PATH, timeout=10)
         conn.row_factory = sqlite3.Row
         try:
             yield conn
@@ -73,46 +56,31 @@ else:
 
 # ── Public API (same interface regardless of backend) ─────────────────────────
 
+
+def sql(query):
+    return query.replace("?", "%s") if USE_POSTGRES else query
+
+
 def init_db():
-    """
-    Create tables if they don't exist yet.
-    Wrapped in a try/except so a temporarily unreachable DB (e.g. Supabase
-    cold-start, paused project) doesn't crash the whole server on startup.
-    The first real request will surface the error if the DB is still down.
-    """
-    try:
-        with get_conn() as conn:
-            cur = conn.cursor()
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS users (
-                    id TEXT PRIMARY KEY,
-                    google_sub TEXT UNIQUE NOT NULL,
-                    email TEXT NOT NULL,
-                    name TEXT,
-                    picture TEXT,
-                    created_at REAL NOT NULL
-                )
-                """
-            )
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS reports (
-                    id TEXT PRIMARY KEY,
-                    user_id TEXT NOT NULL,
-                    query TEXT NOT NULL,
-                    report_markdown TEXT,
-                    chart_path TEXT,
-                    created_at REAL NOT NULL
-                )
-                """
-            )
-    except Exception as exc:
-        print(
-            f"[db] WARNING: init_db() failed — DB may be temporarily unreachable. "
-            f"Error: {exc}",
-            flush=True,
-        )
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute("""CREATE TABLE IF NOT EXISTS users (
+            id TEXT PRIMARY KEY, google_sub TEXT UNIQUE NOT NULL, email TEXT NOT NULL,
+            name TEXT, picture TEXT, created_at DOUBLE PRECISION NOT NULL)""")
+        cur.execute("""CREATE TABLE IF NOT EXISTS reports (
+            id TEXT PRIMARY KEY, user_id TEXT NOT NULL, query TEXT NOT NULL,
+            report_markdown TEXT, chart_path TEXT, metadata TEXT,
+            created_at DOUBLE PRECISION NOT NULL)""")
+        if USE_POSTGRES:
+            cur.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS metadata TEXT")
+        elif "metadata" not in [r["name"] for r in cur.execute("PRAGMA table_info(reports)")]:
+            cur.execute("ALTER TABLE reports ADD COLUMN metadata TEXT")
+        cur.execute("""CREATE TABLE IF NOT EXISTS research_jobs (
+            id TEXT PRIMARY KEY, user_id TEXT NOT NULL, query TEXT NOT NULL, state TEXT NOT NULL,
+            owner TEXT, events TEXT NOT NULL, report_id TEXT,
+            updated DOUBLE PRECISION NOT NULL, created DOUBLE PRECISION NOT NULL)""")
+        cur.execute("CREATE INDEX IF NOT EXISTS by_job_state ON research_jobs (state, updated)")
+        cur.execute("CREATE INDEX IF NOT EXISTS by_report_user ON reports (user_id, created_at)")
 
 
 def upsert_user(google_sub: str, email: str, name: str, picture: str) -> dict:
@@ -174,23 +142,13 @@ def get_user_by_id(user_id: str) -> dict | None:
         return _row(cur.fetchone())
 
 
-def save_report(user_id: str, query: str, report_markdown: str, chart_path: str | None):
-    report_id = uuid.uuid4().hex[:12]
-    with get_conn() as conn:
-        cur = conn.cursor()
-        if USE_POSTGRES:
-            cur.execute(
-                "INSERT INTO reports (id, user_id, query, report_markdown, chart_path, created_at) "
-                "VALUES (%s, %s, %s, %s, %s, %s)",
-                (report_id, user_id, query, report_markdown, chart_path, time.time()),
-            )
-        else:
-            cur.execute(
-                "INSERT INTO reports (id, user_id, query, report_markdown, chart_path, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (report_id, user_id, query, report_markdown, chart_path, time.time()),
-            )
-    return report_id
+def insert_report(cur, report_id, user_id, query, report_markdown, chart_path, metadata):
+    cur.execute(
+        sql("""INSERT INTO reports
+        (id, user_id, query, report_markdown, chart_path, metadata, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)"""),
+        (report_id, user_id, query, report_markdown, chart_path, json.dumps(metadata), time.time()),
+    )
 
 
 def list_reports(user_id: str) -> list[dict]:
@@ -224,7 +182,10 @@ def get_report(user_id: str, report_id: str) -> dict | None:
                 "SELECT * FROM reports WHERE id = ? AND user_id = ?",
                 (report_id, user_id),
             )
-        return _row(cur.fetchone())
+        report = _row(cur.fetchone())
+        if report:
+            report["metadata"] = json.loads(report.get("metadata") or "{}")
+        return report
 
 
 def delete_report(user_id: str, report_id: str) -> bool:

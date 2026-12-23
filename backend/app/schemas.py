@@ -1,9 +1,7 @@
 """
 Pydantic request/response models for the API layer.
 """
-from typing import Optional, List, Any
-from pydantic import BaseModel
-
+from pydantic import BaseModel, Field
 
 # ── Original research pipeline ────────────────────────────────────────────────
 
@@ -16,13 +14,13 @@ class ResearchJobResponse(BaseModel):
 
 
 class FollowUpTurn(BaseModel):
-    role: str          # user | assistant
-    content: str
+    role: str = Field(pattern="^(user|assistant)$")
+    content: str = Field(max_length=20000)
 
 
 class FollowUpRequest(BaseModel):
     question: str
-    history: List[FollowUpTurn] = []
+    history: list[FollowUpTurn] = Field(default_factory=list, max_length=10)
 
 
 class FollowUpResponse(BaseModel):
@@ -47,7 +45,7 @@ class AgentEvent(BaseModel):
     agent: str                 # planner | researcher | coder | critic | writer | system
     status: str                # started | completed | error
     message: str
-    payload: Optional[dict] = None
+    payload: dict | None = None
 
 
 # ── Paraphrasing ──────────────────────────────────────────────────────────────
@@ -72,13 +70,15 @@ class PlagiarismRequest(BaseModel):
 class SuspiciousSegment(BaseModel):
     segment: str
     reason: str
-    sources: List[str] = []
+    sources: list[str] = []
 
 
 class PlagiarismResponse(BaseModel):
-    originality_score: Optional[int]
+    originality_score: int | None
     risk_level: str
-    suspicious_segments: List[SuspiciousSegment]
+    sentences_checked: int
+    sentences_sampled: int
+    suspicious_segments: list[SuspiciousSegment]
     overall_summary: str
     disclaimer: str
 
@@ -95,9 +95,8 @@ class AISignal(BaseModel):
 
 
 class AIDetectResponse(BaseModel):
-    ai_probability: Optional[int]
-    verdict: str
-    signals_found: List[AISignal]
+    style_score: int | None
+    signals_found: list[AISignal]
     overall_summary: str
     disclaimer: str
 
@@ -121,6 +120,8 @@ class PDFChatResponse(BaseModel):
     session_id: str
     question: str
     answer: str
+    pages: list[int]
+    partial: bool
 
 
 # ── Summarization ─────────────────────────────────────────────────────────────
@@ -150,7 +151,7 @@ class ResearchGap(BaseModel):
 
 
 class ResearchGapResponse(BaseModel):
-    gaps: List[ResearchGap]
+    gaps: list[ResearchGap]
     limitations_noted_by_authors: str
-    suggested_future_directions: List[str]
+    suggested_future_directions: list[str]
     overall_assessment: str

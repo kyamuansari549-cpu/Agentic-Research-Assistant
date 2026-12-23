@@ -1,0 +1,157 @@
+"""Real Chrome + FastAPI + SQLite, replacing only external provider responses."""
+
+import os
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+import uvicorn
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+from app.agents import critic, planner
+from app.config import settings
+from app.main import app
+from app.tools import gap_finder, plagiarism_checker
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("RUN_BROWSER") != "1", reason="requires built UI and Chromium"
+)
+
+
+@contextmanager
+def serve(site, port):
+    config = uvicorn.Config(site, host="127.0.0.1", port=port, log_level="error", access_log=False)
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        assert server.started
+        yield
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+def test_workspace(user, providers, monkeypatch, tmp_path):
+    import asyncio
+    import sys
+
+    from playwright.sync_api import expect, sync_playwright
+
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+    frontend = FastAPI()
+    dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    frontend.mount("/", StaticFiles(directory=dist, html=True))
+    with sync_playwright() as playwright, serve(app, 8000), serve(frontend, 5173):
+        browser = playwright.chromium.launch(channel=os.getenv("BROWSER_CHANNEL") or None)
+        page = browser.new_page(viewport={"width": 1360, "height": 830})
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.route(
+            "**/*",
+            lambda r: (
+                r.continue_()
+                if r.request.url.startswith(("http://localhost:5173/", "http://localhost:8000/"))
+                else r.abort()
+            ),
+        )
+        page.set_default_timeout(12000)
+        page.goto("http://localhost:5173/")
+        expect(page.locator(".guest-login")).to_be_visible()
+        page.goto("http://localhost:5173/?login=1#token=" + user[1]["Authorization"].split()[1])
+        page.wait_for_selector(".sidebar-user")
+        assert page.url == "http://localhost:5173/"
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+        page.set_viewport_size({"width": 1360, "height": 830})
+
+        def snapshot(name):
+            if os.getenv("UI_CAPTURES"):
+                page.wait_for_timeout(900)
+                page.screenshot(path=str(Path(os.environ["UI_CAPTURES"]) / (name + ".png")))
+
+        snapshot("workspace")
+        critic.call_llm.return_value = "VERDICT: REVISE\nFEEDBACK: Missing independent replication."
+        original = planner.call_llm.return_value
+
+        def slow_plan(*args):
+            time.sleep(0.7)
+            return original
+
+        planner.call_llm.side_effect = slow_plan
+        page.locator("textarea").fill("What did the solar panel comparison find?")
+        page.locator("textarea").press("Enter")
+        page.wait_for_function("Object.keys(sessionStorage).some(k => k.startsWith('job-'))")
+        page.reload()
+        page.wait_for_selector(".review-warning")
+        assert planner.call_llm.call_count == 1
+        expect(page.locator(".review-warning")).to_contain_text("Missing independent replication")
+        expect(page.locator(".markdown-body a")).to_have_attribute(
+            "href", "https://example.test/study"
+        )
+        page.locator(".sources summary").click()
+        expect(page.locator(".sources details p")).to_contain_text("22%")
+        snapshot("review")
+        page.locator("textarea").fill("Which panel performed better?")
+        page.locator("textarea").press("Enter")
+        expect(page.locator(".followup-a")).to_contain_text("22%")
+        page.locator(".new-chat-btn").click()
+        page.wait_for_selector(".hero")
+        page.locator(".history-item").first.click()
+        expect(page.locator(".review-warning")).to_contain_text("Missing independent replication")
+        monkeypatch.setattr(settings, "tavily_api_key", "fixture")
+        monkeypatch.setattr(plagiarism_checker, "_wikipedia", Mock(side_effect=TimeoutError))
+        monkeypatch.setattr(plagiarism_checker, "_tavily", Mock(side_effect=TimeoutError))
+        page.locator(".sidebar-nav-item").filter(has_text="Plagiarism").click()
+        page.locator(".tool-textarea").fill(
+            "A sentence long enough to be sampled by the matching tool."
+        )
+        page.locator(".primary-btn").click()
+        expect(page.locator(".result-box")).to_contain_text("Check unavailable")
+        expect(page.locator(".result-box")).not_to_contain_text("100/100")
+        page.locator(".sidebar-nav-item").filter(has_text="Writing Style").click()
+        page.wait_for_selector(".tool-page-title:text('Writing Style')")
+        page.locator(".tool-textarea").fill("This is a sample sentence that can be measured. " * 12)
+        page.locator(".primary-btn").click()
+        expect(page.locator(".result-box")).to_contain_text("Style repetition index")
+        doc = browser.new_page()
+        doc.set_content(
+            "<p>"
+            + "The sample describes measurements of solar panel output. " * 300
+            + "</p><p style='break-before:page'>LastPageMarker</p>"
+        )
+        doc.pdf(path=str(tmp_path / "sample.pdf"))
+        doc.close()
+        monkeypatch.setattr(gap_finder, "call_llm", Mock(return_value="LastPageMarker"))
+        page.locator(".sidebar-nav-item").filter(has_text="PDF Chat").click()
+        page.locator("#pdf-input").set_input_files(tmp_path / "sample.pdf")
+        page.locator(".chat-input").fill("What does the final page say?")
+        page.locator(".chat-send-btn").click()
+        expect(page.locator(".page-context")).to_contain_text("Selected excerpts")
+        assert "LastPageMarker" in gap_finder.call_llm.call_args.args[1]
+        page.locator(".new-chat-btn").click()
+        page.wait_for_selector(".hero")
+        planner.call_llm.side_effect = RuntimeError("Private error details")
+        page.locator("textarea").fill("Test a failed provider")
+        page.locator("textarea").press("Enter")
+        page.wait_for_selector(".error-bar")
+        expect(page.locator(".error-bar")).to_contain_text("Research failed")
+        expect(page.locator(".error-retry")).to_have_count(0)
+        page.locator(".history-item").first.click()
+        page.wait_for_selector(".report-panel")
+        page.locator(".sidebar-user").click()
+        page.locator(".user-menu-signout").click()
+        page.wait_for_selector(".guest-login")
+        expect(page.locator(".report-panel, .history-item, .chat-box")).to_have_count(0)
+        assert not page.evaluate("sessionStorage.getItem('token')")
+        assert not errors
+        browser.close()

@@ -2,13 +2,13 @@
 Shared state object passed between every node in the LangGraph graph.
 This is the single source of truth the whole agent team reads/writes.
 """
-from typing import TypedDict, List, Dict, Optional
+from typing import TypedDict
 
 
 class SubTask(TypedDict):
     id: str
     description: str
-    findings: Optional[str]
+    findings: str | None
 
 
 class AgentState(TypedDict, total=False):
@@ -16,17 +16,17 @@ class AgentState(TypedDict, total=False):
     query: str
 
     # planner output
-    subtasks: List[SubTask]
+    subtasks: list[SubTask]
 
     # researcher output
-    research_notes: List[str]
-    sources: List[str]
-    papers: List[Dict]  # real papers from paper_search (title/authors/venue/year/abstract/pdf)
+    research_notes: list[str]
+    sources: list[str]
+    papers: list[dict]  # real papers from paper_search (title/authors/venue/year/abstract/pdf)
 
     # coder output
     code_used: bool
-    code_output: Optional[str]
-    chart_path: Optional[str]
+    code_output: str | None
+    chart_path: str | None
 
     # writer output
     draft_report: str
@@ -36,3 +36,8 @@ class AgentState(TypedDict, total=False):
     critic_feedback: str
     approved: bool
     revision_count: int
+
+    evidence: list[dict]
+    citation_issues: list[str]
+    cited: list[str]
+    review_status: str

@@ -1,12 +1,15 @@
 """
 Central configuration, loaded from environment variables / .env file.
 """
+import secrets
+
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     groq_api_key: str = ""
-    groq_model: str = "llama-3.1-8b-instant"
+    groq_model: str = "openai/gpt-oss-20b"
     tavily_api_key: str = ""  # optional -- used as fallback if DDG search fails
     semanticscholar_api_key: str = ""  # optional -- raises S2 rate limits (free key)
     unpaywall_email: str = ""  # optional -- enables legal OA PDF lookup; skipped if unset
@@ -16,22 +19,36 @@ class Settings(BaseSettings):
     google_api_key: str = ""  # optional -- enables Gemini fallback when Groq rate-limits
     gemini_model: str = "gemini-3.6-flash"  # override with GEMINI_MODEL if Google retires it again
     llm_fallback_enabled: bool = True  # set false to keep legacy Groq-only long backoff
-    max_revision_cycles: int = 1
-    max_subtasks: int = 3
+    max_revision_cycles: int = Field(1, ge=0, le=4)
+    max_subtasks: int = Field(3, ge=1, le=5)
 
     # --- Auth (Google OAuth + JWT) ---
     google_client_id: str = ""
     google_client_secret: str = ""
-    jwt_secret: str = "dev-secret-change-me"  # override in production!
+    jwt_secret: str = ""
     jwt_expire_minutes: int = 60 * 24 * 7  # 7 days
     frontend_url: str = "http://localhost:5173"  # where we redirect after login
     backend_url: str = "http://localhost:8000"  # our own base URL, for the OAuth redirect_uri
 
     # --- Database (Supabase Postgres) ---
-    # Falls back to a local SQLite-less Postgres URL only if you run one
-    # yourself; in production this MUST be set to your Supabase connection
-    # string (Render env var), or the app will fail to start.
-    database_url: str = "postgresql://postgres:postgres@localhost:5432/postgres"
+    database_url: str = "sqlite:///data.db"
+    job_workers: int = Field(2, ge=1, le=4)
+    max_job_tokens: int = Field(60000, ge=1000)
+    groq_input_per_million: float | None = Field(None, ge=0)
+    groq_output_per_million: float | None = Field(None, ge=0)
+    gemini_input_per_million: float | None = Field(None, ge=0)
+    gemini_output_per_million: float | None = Field(None, ge=0)
+    enable_api_docs: bool = False
+
+    @model_validator(mode="after")
+    def validate_deployment(self):
+        if len(self.jwt_secret.strip()) < 32:
+            if self.backend_url.startswith("https://") or self.jwt_secret:
+                raise ValueError("Set JWT_SECRET to a random value with at least 32 characters.")
+            self.jwt_secret = secrets.token_urlsafe(48)
+        if self.backend_url.startswith("https://") and not self.database_url.startswith("postgresql://"):
+            raise ValueError("Hosted deployments require a PostgreSQL DATABASE_URL.")
+        return self
 
     # --- CORS ---
     # Comma-separated list of allowed frontend origins, e.g.:

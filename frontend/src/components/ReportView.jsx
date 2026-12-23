@@ -30,7 +30,7 @@ function slugify(text, seen) {
   return slug;
 }
 
-export default function ReportView({ report, chartPath, isRunning, hasStarted }) {
+export default function ReportView({ report, metadata = {}, chartPath }) {
   // Build a jump-nav from the report's own H1/H2 lines. Recomputed
   // whenever the report text changes; the heading renderers below use
   // the same slugify sequence so the ids line up with these hrefs.
@@ -49,25 +49,6 @@ export default function ReportView({ report, chartPath, isRunning, hasStarted })
     return items;
   }, [report]);
 
-  if (!hasStarted) {
-    return (
-      <div className="report-panel empty">
-        <p className="eyebrow">Final report</p>
-        <p>Ask a research question above. The Writer agent's approved
-          report will render here once the Critic signs off.</p>
-      </div>
-    );
-  }
-
-  if (!report) {
-    return (
-      <div className="report-panel empty">
-        <p className="eyebrow">Final report</p>
-        <p>{isRunning ? "Waiting for the agent team to finish…" : "No report yet."}</p>
-      </div>
-    );
-  }
-
   // Fresh seen-set per render so heading ids match the toc above exactly.
   const headingSeen = new Set();
   const headingComponent = (Tag) =>
@@ -75,7 +56,15 @@ export default function ReportView({ report, chartPath, isRunning, hasStarted })
       const slug = slugify(extractText(children), headingSeen);
       return <Tag id={slug}>{children}</Tag>;
     };
+  const { review_status: status, critic_feedback: feedback, evidence = [], cited = [], usage } = metadata;
+  const approved = status === "approved";
+  const destinations = new Set(evidence.map(s => s.url));
   const components = {
+    img: () => null,
+    a: ({ href, children }) => {
+      if (!href || (status && !destinations.has(href))) return <span>{children}</span>;
+      return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+    },
     h1: headingComponent("h1"),
     h2: headingComponent("h2"),
   };
@@ -83,11 +72,18 @@ export default function ReportView({ report, chartPath, isRunning, hasStarted })
   return (
     <div className="report-panel" id="report-print-area">
       <div className="report-panel-head">
-        <p className="eyebrow">Final report</p>
+        <p className="eyebrow">{approved ? "Reviewed report" : "Research draft"}</p>
         <button className="pdf-button no-print" onClick={() => window.print()}>
-          ⬇ Download as PDF
+          Print / Save PDF
         </button>
       </div>
+      {!approved && (
+        <div className="review-warning" role="status">
+          <strong>{status ? "Needs review" : "Review status unavailable"}</strong>
+          <p>{feedback || "This report predates saved review results. Check its sources before relying on it."}</p>
+          {status === "revision_limit_reached" && <small>Revision limit reached</small>}
+        </div>
+      )}
       {toc.length > 1 && (
         <nav className="report-toc no-print" aria-label="Report sections">
           {toc.map((item) => (
@@ -115,6 +111,20 @@ export default function ReportView({ report, chartPath, isRunning, hasStarted })
           {report}
         </ReactMarkdown>
       </div>
+      {evidence.length > 0 && <section className="sources">
+        <h3>Source passages</h3>
+        {evidence.map(s => <details key={s.id}>
+          <summary><span>{s.id}</span> {s.title} {cited.includes(s.id) && <small> · cited</small>}</summary>
+          <p>{s.passage}</p>
+          <a href={s.url} target="_blank" rel="noopener noreferrer">Open source ↗</a>
+          {s.pdf_url && <a href={s.pdf_url} target="_blank" rel="noopener noreferrer">Open PDF ↗</a>}
+        </details>)}
+      </section>}
+      {usage && <div className="run-usage">
+        {usage.seconds}s · {usage.calls} model calls
+        {usage.tokens != null && <> · {usage.tokens.toLocaleString()} tokens</>}
+        {usage.estimated_usd != null && <> · Estimated model cost ${usage.estimated_usd.toFixed(5)}</>}
+      </div>}
     </div>
   );
 }

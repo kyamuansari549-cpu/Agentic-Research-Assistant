@@ -1890,3 +1890,23 @@ textarea, input, select { font-family: var(--font); }
   background: rgba(224, 104, 92, 0.1);
   color: var(--danger);
 }
+
+.guest-login { display:inline-block; color:var(--accent-strong); margin:14px 0; font-size:14px; }
+.review-warning { border-left:3px solid var(--warning); background:var(--bg-3); margin:14px 0;
+  padding:12px 16px; line-height:1.5; overflow-wrap:anywhere; font-size:14px; }
+.review-warning strong { color:var(--warning); }
+.review-warning p { margin:4px 0; }
+.sources { padding-top:20px; font-size:14px; overflow-wrap:anywhere; }
+.sources h3 { font-family:var(--serif); margin-bottom:12px; }
+.sources details { border-top:1px solid var(--border-2); padding:12px 0; }
+.sources summary { cursor:pointer; line-height:1.5; }
+.sources summary span { font-family:var(--mono); color:var(--accent-strong); padding-right:7px; }
+.sources p { color:var(--text-2); margin:10px 0; line-height:1.65; }
+.sources a { color:var(--link); margin-right:14px; }
+.page-context, .run-usage { color:var(--text-2); display:block; font-size:12px;
+  margin-top:14px; font-variant-numeric:tabular-nums; }
+@media print {
+  .review-warning, .review-warning strong, .sources, .sources summary span {color:#111 !important;}
+  .review-warning {background:white; border-color:#111;}
+  .run-usage {display:none;}
+}

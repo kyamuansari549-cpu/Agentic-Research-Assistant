@@ -6,14 +6,18 @@ LLM to summarize the findings, grounded in the retrieved snippets
 (not the model's own memory). Runs again -- with the Critic's
 feedback appended -- if a revision cycle was triggered.
 """
-import time
+
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
-from app.state import AgentState
-from app.tools.llm import call_llm
-from app.tools.web_search import web_search
-from app.tools.paper_search import search_papers, filter_relevant_papers
+from contextvars import copy_context
+
 from app.config import settings
+from app.state import AgentState
+from app.tools.evidence import collect
+from app.tools.llm import call_llm
+from app.tools.paper_search import filter_relevant_papers, search_papers
+from app.tools.web_search import web_search
 
 SYSTEM_PROMPT = """You are a research agent. You are given a sub-question and \
 several raw web search results (title, url, snippet). Write a concise, \
@@ -45,26 +49,24 @@ def _throttled_search(query: str, max_results: int = 5):
 
 
 def _research_one(task: dict, feedback: str) -> dict:
-    print(f"[researcher] starting: {task['description']!r}", flush=True)
     query = task["description"]
     if feedback:
-        query = f"{query} (additional angle requested: {feedback})"
+        query = f"{query} (additional angle requested: {feedback})"[:380]
 
-    results = _throttled_search(query, max_results=5)
-    snippet_block = "\n".join(
-        f"- {r['title']}: {r['body']} ({r['href']})" for r in results
-    )
+    results = _throttled_search(query[:380], max_results=5)
+    results = [r for r in results if r.get("href") and r.get("body")]
+    if not results:
+        return {"note": "Search returned no usable results.", "records": []}
+    snippet_block = "\n".join(f"- {r['title']}: {r['body']} ({r['href']})" for r in results)
 
     summary = call_llm(
         SYSTEM_PROMPT,
         f"Sub-question: {task['description']}\n\nSearch results:\n{snippet_block}",
     )
 
-    task["findings"] = summary
-    print(f"[researcher] done: {task['description']!r}", flush=True)
     return {
         "note": f"### {task['description']}\n{summary}",
-        "sources": [r["href"] for r in results if r["href"]],
+        "records": results,
     }
 
 
@@ -96,23 +98,23 @@ def researcher_node(state: AgentState) -> dict:
     # this alone saves ~5-10s wall time per job.
     max_workers = min(6, (len(subtasks) or 1) + 1)
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        if not papers:
-            paper_future = pool.submit(_fetch_and_filter_papers, state["query"])
-        results = list(pool.map(lambda t: _research_one(t, feedback), subtasks))
+        if papers is None:
+            paper_future = pool.submit(copy_context().run, _fetch_and_filter_papers, state["query"])
+        futures = [
+            pool.submit(copy_context().run, _research_one, task, feedback) for task in subtasks
+        ]
+        results = [future.result() for future in futures]
         if paper_future is not None:
             try:
                 papers = paper_future.result()
             except Exception as exc:  # noqa: BLE001 -- never break research
-                print(f"[researcher] paper search failed: {exc}", flush=True)
+                print(f"[researcher] paper search failed: {type(exc).__name__}", flush=True)
                 papers = []
-    paper_urls = [p["url"] for p in papers if p.get("url")]
-
-    notes = [r["note"] for r in results]
-    sources = [href for r in results for href in r["sources"]]
-
+    records = [record for result in results for record in result["records"]]
+    evidence = collect(papers + records)
     return {
-        "subtasks": subtasks,
-        "research_notes": notes,
-        "sources": list(dict.fromkeys(paper_urls + sources)),  # de-dupe, keep order
+        "research_notes": [result["note"] for result in results],
+        "sources": [s["url"] for s in evidence],
+        "evidence": evidence,
         "papers": papers,
     }

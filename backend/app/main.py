@@ -1,65 +1,66 @@
-"""
-FastAPI entrypoint.
+"""Research jobs, saved reports and document tools."""
 
-Core endpoints:
-  POST /api/research                  -> kicks off a research job, returns job_id
-  GET  /api/research/{id}/stream      -> SSE stream of live agent activity
-
-New tools endpoints:
-  POST /api/paraphrase                -> rewrite text in academic/casual/concise style
-  POST /api/plagiarism-check          -> AI-heuristic plagiarism analysis
-  POST /api/ai-detect                 -> AI-content probability scoring
-  POST /api/pdf-upload                -> upload a PDF, returns session_id + preview
-  POST /api/pdf-chat                  -> ask a question about an uploaded PDF
-  POST /api/summarize                 -> summarize text (brief or detailed)
-  POST /api/research-gaps             -> identify research gaps in a paper/text
-"""
 import asyncio
-import json
-import os
-import uuid
-from pathlib import Path
+from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, UploadFile, File, Form
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from sse_starlette.sse import EventSourceResponse
+from fastapi.responses import StreamingResponse
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.schemas import (
-    ResearchRequest, ResearchJobResponse,
-    FollowUpRequest, FollowUpResponse, ExtractTextResponse,
-    ParaphraseRequest, ParaphraseResponse,
-    PlagiarismRequest, PlagiarismResponse,
-    AIDetectRequest, AIDetectResponse,
-    PDFUploadResponse, PDFChatRequest, PDFChatResponse,
-    SummarizeRequest, SummarizeResponse,
-    ResearchGapRequest, ResearchGapResponse,
-    ResearchGap, SuspiciousSegment, AISignal,
-)
-from app.graph import research_graph
+from app import db, jobs
+from app.auth import get_current_user
+from app.auth import router as auth_router
 from app.config import settings
 from app.rate_limit import limit_user
-from app import db
-from app.auth import (
-    router as auth_router,
-    get_current_user,
-    get_current_user_from_query_or_header,
+from app.schemas import (
+    AIDetectRequest,
+    AIDetectResponse,
+    AISignal,
+    ExtractTextResponse,
+    FollowUpRequest,
+    FollowUpResponse,
+    ParaphraseRequest,
+    ParaphraseResponse,
+    PDFChatRequest,
+    PDFChatResponse,
+    PDFUploadResponse,
+    PlagiarismRequest,
+    PlagiarismResponse,
+    ResearchGap,
+    ResearchGapRequest,
+    ResearchGapResponse,
+    ResearchJobResponse,
+    ResearchRequest,
+    SummarizeRequest,
+    SummarizeResponse,
+    SuspiciousSegment,
 )
-from app.tools.paraphraser import paraphrase
-from app.tools.plagiarism_checker import check_plagiarism
 from app.tools.ai_detector import detect_ai_content
-from app.tools.pdf_parser import parse_pdf, store_pdf_session, get_pdf_session, delete_pdf_session
-from app.tools.gap_finder import find_research_gaps, chat_with_pdf
-from app.tools.summarizer import summarize
+from app.tools.extract import IMAGE_TYPES, extract_image_text, extract_pdf_text
 from app.tools.follow_up import answer_follow_up
-from app.tools.extract import IMAGE_TYPES, extract_pdf_text, extract_image_text
+from app.tools.gap_finder import chat_with_pdf, find_research_gaps
+from app.tools.paraphraser import paraphrase
+from app.tools.pdf_parser import delete_pdf_session, get_pdf_session, parse_pdf, store_pdf_session
+from app.tools.plagiarism_checker import check_plagiarism
+from app.tools.summarizer import summarize
 
-db.init_db()
 
-# Interactive API docs expose the full endpoint map to anyone, so they are
-# off by default. Set ENABLE_API_DOCS=true locally when you need them.
-_docs_enabled = os.getenv("ENABLE_API_DOCS", "").lower() == "true"
+@asynccontextmanager
+async def lifespan(app):
+    await asyncio.to_thread(db.init_db)
+    workers = [asyncio.create_task(jobs.worker()) for _ in range(settings.job_workers)]
+    try:
+        yield
+    finally:
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+
+
+_docs_enabled = settings.enable_api_docs
 app = FastAPI(
+    lifespan=lifespan,
     title="Agentic Research Assistant",
     docs_url="/docs" if _docs_enabled else None,
     redoc_url="/redoc" if _docs_enabled else None,
@@ -68,17 +69,16 @@ app = FastAPI(
 
 # Required by Authlib to store the OAuth `state` between the /auth/login
 # redirect and Google calling back to /auth/callback.
-app.add_middleware(SessionMiddleware, secret_key=settings.jwt_secret)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=settings.jwt_secret,
+    https_only=settings.backend_url.startswith("https://"),
+)
 
 # ALLOWED_ORIGINS env var: comma-separated list, e.g.
 # "http://localhost:5173,https://your-frontend.vercel.app"
 # Falls back to localhost only, so local dev keeps working unset.
-_default_origins = "http://localhost:5173"
-allowed_origins = [
-    o.strip()
-    for o in settings.allowed_origins.split(",")
-    if o.strip()
-]
+allowed_origins = [o.strip() for o in settings.allowed_origins.split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,
@@ -97,6 +97,7 @@ async def _security_headers(request, call_next):
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -104,9 +105,9 @@ async def _security_headers(request, call_next):
 # Text tools call paid metered APIs (LLM, Tavily). Without caps, one huge
 # request can burn quota or exhaust memory. 413, not silent truncation, so
 # the caller knows exactly what happened.
-MAX_QUERY_CHARS = 500       # research question
-MAX_TEXT_CHARS = 20000      # paraphrase / summarize / plagiarism / ai-detect / gaps
-MAX_QUESTION_CHARS = 2000   # pdf-chat question
+MAX_QUERY_CHARS = 500  # research question
+MAX_TEXT_CHARS = 20000  # paraphrase / summarize / plagiarism / ai-detect / gaps
+MAX_QUESTION_CHARS = 2000  # pdf-chat question
 
 
 def _limit_text(value: str, max_chars: int, field: str) -> str:
@@ -117,186 +118,40 @@ def _limit_text(value: str, max_chars: int, field: str) -> str:
         )
     return value
 
-# ── Self-ping: keeps Render free-tier from spinning down ──────────────────────
-# Render shuts down a free service after 15 min of inactivity.
-# This background task pings our own /api/health every 10 minutes so the
-# server is always considered active and never goes to sleep.
-
-async def _self_ping_loop():
-    """Ping own health endpoint every 10 min to prevent Render spin-down."""
-    import httpx
-    ping_url = f"{settings.backend_url}/api/health"
-    await asyncio.sleep(30)          # wait for server to finish starting
-    while True:
-        try:
-            async with httpx.AsyncClient(timeout=10) as client:
-                await client.get(ping_url)
-            print("[keep-alive] self-ping OK", flush=True)
-        except Exception as exc:
-            print(f"[keep-alive] self-ping failed: {exc}", flush=True)
-        await asyncio.sleep(10 * 60)  # 10 minutes
-
-
-@app.on_event("startup")
-async def start_keep_alive():
-    """Launch the self-ping loop as a background task on startup."""
-    # Only run on Render (or any non-local environment).
-    # Skip in local dev so we don't spam the terminal.
-    if settings.backend_url.startswith("https://"):
-        asyncio.create_task(_self_ping_loop())
-        print("[keep-alive] background ping started", flush=True)
-
-
-@app.on_event("startup")
-async def warn_default_jwt_secret():
-    """Loud warning if the JWT signing secret was never configured.
-
-    The default is public (it's in the repo), so anyone could forge tokens.
-    Render env has JWT_SECRET set -- this fires only for misconfigured deploys.
-    """
-    if settings.jwt_secret == "dev-secret-change-me":
-        print(
-            "[security] WARNING: using default JWT secret -- set JWT_SECRET env var!",
-            flush=True,
-        )
 
 app.include_router(auth_router)
-
-# In-memory job store -- fine for a portfolio/demo project.
-# A production version would use Redis so jobs survive a server restart.
-# (job_id -> {"query": str, "user_id": str})
-_jobs: dict[str, dict] = {}
-
-NODE_MESSAGES = {
-    "planner": "Breaking your question into sub-tasks",
-    "researcher": "Searching the web and summarizing findings",
-    "coder": "Deciding whether a data analysis or chart is needed",
-    "writer": "Drafting the report",
-    "critic": "Reviewing the draft for gaps and unsupported claims",
-    "finalize": "Finalizing the report",
-}
 
 
 @app.post("/api/research", response_model=ResearchJobResponse)
 def start_research(req: ResearchRequest, user: dict = Depends(get_current_user)):
     if not req.query.strip():
-        raise HTTPException(status_code=400, detail="Query cannot be empty")
+        raise HTTPException(400, "Query cannot be empty")
     _limit_text(req.query, MAX_QUERY_CHARS, "Query")
-    # Research is the most expensive endpoint (LLM + search APIs per job).
     limit_user(user["id"], "research", max_requests=10)
-    job_id = uuid.uuid4().hex[:12]
-    _jobs[job_id] = {"query": req.query, "user_id": user["id"]}
-    return ResearchJobResponse(job_id=job_id)
+    return ResearchJobResponse(job_id=jobs.enqueue(user["id"], req.query.strip()))
 
 
 @app.get("/api/research/{job_id}/stream")
-async def stream_research(
-    job_id: str, user: dict = Depends(get_current_user_from_query_or_header)
-):
-    job = _jobs.get(job_id)
-    if not job or job["user_id"] != user["id"]:
-        raise HTTPException(status_code=404, detail="Unknown job_id")
+async def stream_research(job_id: str, user: dict = Depends(get_current_user)):
+    row = await asyncio.to_thread(jobs.read, job_id, user["id"])
+    if not row:
+        raise HTTPException(404, "Unknown or expired job")
 
-    query = job["query"]
+    async def stream():
+        async for message in jobs.events(job_id, user["id"], row):
+            if message is None:
+                yield ": heartbeat\n\n"
+            else:
+                yield f"event: {message['event']}\ndata: {message['data']}\n\n"
 
-    # Per-node ceiling: if any single node (an LLM call, a search, etc.)
-    # stalls past this, we abort with a visible error instead of leaving
-    # the SSE connection open with no events and no exception -- that
-    # silent-hang state is what previously showed a clean terminal log
-    # while the frontend sat on "Waiting for the agent team to finish...".
-    NODE_TIMEOUT_SECONDS = 150
+    return StreamingResponse(
+        stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
+    )
 
-    async def event_generator():
-        initial_state = {"job_id": job_id, "query": query}
-        revision_seen = set()
 
-        try:
-            agen = research_graph.astream(initial_state).__aiter__()
-            while True:
-                try:
-                    step = await asyncio.wait_for(
-                        agen.__anext__(), timeout=NODE_TIMEOUT_SECONDS
-                    )
-                except StopAsyncIteration:
-                    break
-                for node_name, node_output in step.items():
-                    message = NODE_MESSAGES.get(node_name, f"{node_name} finished")
-                    payload = None
-
-                    # Flag when the critic sends work back for revision
-                    if node_name == "critic" and not node_output.get("approved"):
-                        count = node_output.get("revision_count", 0)
-                        if count not in revision_seen:
-                            revision_seen.add(count)
-                            message = (
-                                f"Requested a revision (round {count}): "
-                                f"{node_output.get('critic_feedback', '')}"
-                            )
-
-                    if node_name == "coder":
-                        message = (
-                            "Wrote and ran a Python analysis script"
-                            if node_output.get("code_used")
-                            else "Decided no data analysis was needed"
-                        )
-                        payload = {
-                            "code_used": node_output.get("code_used", False),
-                            "code_output": node_output.get("code_output"),
-                            "chart_path": node_output.get("chart_path"),
-                        }
-
-                    yield {
-                        "event": "agent_step",
-                        "data": json.dumps(
-                            {
-                                "agent": node_name,
-                                "status": "completed",
-                                "message": message,
-                                "payload": payload,
-                            }
-                        ),
-                    }
-
-                    if node_name == "finalize":
-                        report_text = node_output.get("final_report", "")
-                        report_id = db.save_report(
-                            user_id=user["id"],
-                            query=query,
-                            report_markdown=report_text,
-                            chart_path=node_output.get("chart_path"),
-                        )
-                        yield {
-                            "event": "final_report",
-                            "data": json.dumps(
-                                {"report": report_text, "report_id": report_id}
-                            ),
-                        }
-        except asyncio.TimeoutError:
-            yield {
-                "event": "agent_step",
-                "data": json.dumps(
-                    {
-                        "agent": "system",
-                        "status": "error",
-                        "message": (
-                            f"A step took longer than {NODE_TIMEOUT_SECONDS}s "
-                            "(likely a stalled LLM or search API call) and was "
-                            "aborted."
-                        ),
-                    }
-                ),
-            }
-        except Exception as exc:  # noqa: BLE001
-            yield {
-                "event": "agent_step",
-                "data": json.dumps(
-                    {"agent": "system", "status": "error", "message": str(exc)}
-                ),
-            }
-        finally:
-            _jobs.pop(job_id, None)
-
-    return EventSourceResponse(event_generator())
+@app.delete("/api/research/{job_id}")
+def cancel_research(job_id: str, user: dict = Depends(get_current_user)):
+    return {"cancelled": jobs.cancel(job_id, user["id"])}
 
 
 @app.get("/api/reports")
@@ -313,9 +168,7 @@ def get_report(report_id: str, user: dict = Depends(get_current_user)):
 
 
 @app.post("/api/reports/{report_id}/follow-up", response_model=FollowUpResponse)
-def report_follow_up(
-    report_id: str, req: FollowUpRequest, user: dict = Depends(get_current_user)
-):
+def report_follow_up(report_id: str, req: FollowUpRequest, user: dict = Depends(get_current_user)):
     """Answer a follow-up question grounded only in a saved report."""
     if not req.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty")
@@ -349,6 +202,7 @@ def health():
 # Paraphrasing
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 @app.post("/api/paraphrase", response_model=ParaphraseResponse)
 def paraphrase_text(req: ParaphraseRequest, user: dict = Depends(get_current_user)):
     """Rewrite text in the requested style (academic | casual | concise)."""
@@ -374,9 +228,10 @@ def paraphrase_text(req: ParaphraseRequest, user: dict = Depends(get_current_use
 # Plagiarism check
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 @app.post("/api/plagiarism-check", response_model=PlagiarismResponse)
 def plagiarism_check(req: PlagiarismRequest, user: dict = Depends(get_current_user)):
-    """Heuristic plagiarism analysis using the LLM."""
+    """Check sampled sentences against search results."""
     _limit_text(req.text, MAX_TEXT_CHARS, "Text")
     limit_user(user["id"], "plagiarism", max_requests=30)
     try:
@@ -397,6 +252,8 @@ def plagiarism_check(req: PlagiarismRequest, user: dict = Depends(get_current_us
     ]
 
     return PlagiarismResponse(
+        sentences_checked=result["sentences_checked"],
+        sentences_sampled=result["sentences_sampled"],
         originality_score=result.get("originality_score"),
         risk_level=result.get("risk_level", "Unknown"),
         suspicious_segments=segments,
@@ -406,12 +263,13 @@ def plagiarism_check(req: PlagiarismRequest, user: dict = Depends(get_current_us
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# AI content detection
+# Writing style analysis
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 @app.post("/api/ai-detect", response_model=AIDetectResponse)
 def ai_detect(req: AIDetectRequest, user: dict = Depends(get_current_user)):
-    """Score how likely the text was AI-generated."""
+    """Describe English writing patterns."""
     _limit_text(req.text, MAX_TEXT_CHARS, "Text")
     limit_user(user["id"], "ai-detect", max_requests=60)
     try:
@@ -431,8 +289,7 @@ def ai_detect(req: AIDetectRequest, user: dict = Depends(get_current_user)):
     ]
 
     return AIDetectResponse(
-        ai_probability=result.get("ai_probability"),
-        verdict=result.get("verdict", "Unknown"),
+        style_score=result["style_score"],
         signals_found=signals,
         overall_summary=result.get("overall_summary", ""),
         disclaimer=result.get("disclaimer", ""),
@@ -442,6 +299,7 @@ def ai_detect(req: AIDetectRequest, user: dict = Depends(get_current_user)):
 # ─────────────────────────────────────────────────────────────────────────────
 # File -> text extraction (shared by all text tools)
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 @app.post("/api/extract-text", response_model=ExtractTextResponse)
 async def extract_text(
@@ -459,8 +317,8 @@ async def extract_text(
             status_code=400,
             detail="Only PDF, PNG, JPG or WebP files are supported.",
         )
-    contents = await file.read()
     cap = 20 * 1024 * 1024 if is_pdf else 10 * 1024 * 1024
+    contents = await file.read(cap + 1)
     if len(contents) > cap:
         raise HTTPException(
             status_code=413,
@@ -468,9 +326,9 @@ async def extract_text(
         )
     try:
         text = (
-            extract_pdf_text(contents, filename)
+            await asyncio.to_thread(extract_pdf_text, contents, filename)
             if is_pdf
-            else extract_image_text(contents, image_mime)
+            else await asyncio.to_thread(extract_image_text, contents, image_mime)
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
@@ -492,6 +350,7 @@ async def extract_text(
 # PDF upload + chat
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 @app.post("/api/pdf-upload", response_model=PDFUploadResponse)
 async def pdf_upload(
     file: UploadFile = File(...),
@@ -506,12 +365,12 @@ async def pdf_upload(
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
-    contents = await file.read()
+    contents = await file.read(20 * 1024 * 1024 + 1)
     if len(contents) > 20 * 1024 * 1024:  # 20 MB hard cap
         raise HTTPException(status_code=413, detail="PDF must be smaller than 20 MB.")
 
     try:
-        text = parse_pdf(contents, file.filename)
+        text = await asyncio.to_thread(parse_pdf, contents, file.filename)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
@@ -547,13 +406,15 @@ def pdf_chat(req: PDFChatRequest, user: dict = Depends(get_current_user)):
 
     try:
         answer = chat_with_pdf(session["text"], req.question)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
 
     return PDFChatResponse(
         session_id=req.session_id,
         question=req.question,
-        answer=answer,
+        **answer,
     )
 
 
@@ -570,6 +431,7 @@ def pdf_session_delete(session_id: str, user: dict = Depends(get_current_user)):
 # ─────────────────────────────────────────────────────────────────────────────
 # Summarization
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 @app.post("/api/summarize", response_model=SummarizeResponse)
 def summarize_text(req: SummarizeRequest, user: dict = Depends(get_current_user)):
@@ -600,6 +462,7 @@ def summarize_text(req: SummarizeRequest, user: dict = Depends(get_current_user)
 # ─────────────────────────────────────────────────────────────────────────────
 # Research gap finder
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 @app.post("/api/research-gaps", response_model=ResearchGapResponse)
 def research_gaps(req: ResearchGapRequest, user: dict = Depends(get_current_user)):

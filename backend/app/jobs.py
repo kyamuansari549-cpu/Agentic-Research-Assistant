@@ -1,0 +1,222 @@
+"""Durable job queue. An SSE reader never owns or restarts an agent run."""
+
+import asyncio
+import json
+import logging
+import time
+import uuid
+
+from fastapi import HTTPException
+
+from app import db, usage
+from app.graph import research_graph
+
+log = logging.getLogger(__name__)
+STEP_TIMEOUT = 150
+LEASE_SECONDS = STEP_TIMEOUT + 90
+MESSAGES = {
+    "planner": "Planned the research questions",
+    "researcher": "Gathered and compared source passages",
+    "coder": "Checked the data for chart opportunities",
+    "writer": "Drafted the report",
+    "critic": "Reviewed claims against retrieved passages",
+    "finalize": "Finished the review",
+}
+
+
+def enqueue(user_id, query):
+    job_id, now = uuid.uuid4().hex, time.time()
+    with db.get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            db.sql(
+                "DELETE FROM research_jobs WHERE updated < ? AND state IN ('done','failed','cancelled')"
+            ),
+            (now - 86400,),
+        )
+        cur.execute(
+            db.sql(
+                "SELECT COUNT(*) AS n FROM research_jobs WHERE user_id=? AND state IN ('queued','running')"
+            ),
+            (user_id,),
+        )
+        if cur.fetchone()["n"] >= 3:
+            raise HTTPException(429, "Finish or stop an active report before starting another.")
+        cur.execute(
+            db.sql("""INSERT INTO research_jobs
+            (id,user_id,query,state,events,created,updated) VALUES (?,?,?,'queued','[]',?,?)"""),
+            (job_id, user_id, query, now, now),
+        )
+    return job_id
+
+
+def read(job_id, user_id):
+    with db.get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            db.sql("SELECT * FROM research_jobs WHERE id=? AND user_id=?"), (job_id, user_id)
+        )
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+
+def cancel(job_id, user_id):
+    with db.get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            db.sql("""UPDATE research_jobs SET state='cancelled', updated=?
+            WHERE id=? AND user_id=? AND state IN ('queued','running')"""),
+            (time.time(), job_id, user_id),
+        )
+        return cur.rowcount == 1
+
+
+def claim():
+    now, owner = time.time(), uuid.uuid4().hex
+    available = "(state='queued' OR (state='running' AND updated < ?))"
+    with db.get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            db.sql(
+                "SELECT id,user_id,query FROM research_jobs WHERE "
+                + available
+                + " ORDER BY created LIMIT 1"
+            ),
+            (now - LEASE_SECONDS,),
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+        cur.execute(
+            db.sql(
+                "UPDATE research_jobs SET owner=?, updated=?, state='running', events='[]' "
+                "WHERE id=? AND " + available
+            ),
+            (owner, now, row["id"], now - LEASE_SECONDS),
+        )
+        if cur.rowcount == 1:
+            return dict(row, owner=owner)
+
+
+def save(job, events, state="running", result=None):
+    report_id = uuid.uuid4().hex if result is not None else None
+    with db.get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            db.sql("""UPDATE research_jobs SET events=?,state=?,updated=?,report_id=?
+            WHERE id=? AND owner=? AND state='running'"""),
+            (json.dumps(events), state, time.time(), report_id, job["id"], job["owner"]),
+        )
+        if cur.rowcount != 1:
+            return False
+        if result is not None:
+            metadata = {k: v for k, v in result.items() if k not in ("chart_path", "final_report")}
+            db.insert_report(
+                cur,
+                report_id,
+                job["user_id"],
+                job["query"],
+                result["final_report"],
+                result.get("chart_path"),
+                metadata,
+            )
+    return True
+
+
+def describe(node, output):
+    message = MESSAGES[node]
+    if node == "critic":
+        if output["review_status"] == "needs_review":
+            message = f"Requested a revision (round {output['revision_count']}) — {output['critic_feedback']}"
+        elif not output["approved"]:
+            message = "Revision limit reached. The report still needs review."
+    if node == "coder" and output.get("chart_path"):
+        message = "Rendered a chart from cited values"
+    return {"agent": node, "status": "completed", "message": message}
+
+
+async def process(job):
+    events = []
+    tracker = usage.Usage()
+    token = usage.current.set(tracker)
+    stream = research_graph.astream({"job_id": job["id"], "query": job["query"]})
+    try:
+        while True:
+            step = await asyncio.wait_for(anext(stream), timeout=STEP_TIMEOUT)
+            for node, output in step.items():
+                events.append(describe(node, output))
+                if node == "finalize":
+                    await asyncio.to_thread(
+                        save, job, events, "done", dict(output, usage=tracker.summary())
+                    )
+                    return
+                if not await asyncio.to_thread(save, job, events):
+                    return
+    except Exception as exc:
+        if isinstance(exc, asyncio.TimeoutError):
+            error = "A research step timed out. Retry with a narrower question."
+        elif isinstance(exc, usage.BudgetReached):
+            error = str(exc)
+        else:
+            error = (
+                "Research failed. Check the configured model and search services before retrying."
+            )
+        log.warning("Job %s failed (%s)", job["id"], type(exc).__name__)
+        events.append({"agent": "system", "status": "error", "message": error})
+        await asyncio.to_thread(save, job, events, "failed")
+    finally:
+        usage.current.reset(token)
+        await stream.aclose()
+
+
+async def worker():
+    while True:
+        try:
+            job = await asyncio.to_thread(claim)
+            if job:
+                await process(job)
+            else:
+                await asyncio.sleep(1.5)
+        except Exception as exc:
+            log.warning("Queue unavailable (%s)", type(exc).__name__)
+            await asyncio.sleep(5)
+
+
+async def events(job_id, user_id, row):
+    previous = []
+    heartbeat = time.monotonic()
+    owner = None
+    while row:
+        steps = json.loads(row["events"])
+        if owner and row["owner"] != owner:
+            previous = []
+            yield {"event": "reset", "data": "{}"}
+        owner = row["owner"]
+        for step in steps[len(previous) :]:
+            yield {"event": "agent_step", "data": json.dumps(step)}
+        previous = steps
+        if row["state"] == "done":
+            report = await asyncio.to_thread(db.get_report, user_id, row["report_id"])
+            if report:
+                payload = {
+                    "report_id": report["id"],
+                    "report": report["report_markdown"],
+                    "metadata": report["metadata"],
+                    "chart_path": report["chart_path"],
+                }
+                yield {"event": "final_report", "data": json.dumps(payload)}
+            else:
+                yield {
+                    "event": "failed",
+                    "data": json.dumps({"message": "This report was deleted."}),
+                }
+            return
+        if row["state"] in ("cancelled", "failed"):
+            message = steps[-1]["message"] if row["state"] == "failed" else "Research stopped."
+            yield {"event": "failed", "data": json.dumps({"message": message})}
+            return
+        if time.monotonic() - heartbeat >= 12:
+            yield None
+            heartbeat = time.monotonic()
+        await asyncio.sleep(0.8)
+        row = await asyncio.to_thread(read, job_id, user_id)

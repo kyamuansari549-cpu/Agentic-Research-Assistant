@@ -61,7 +61,7 @@ def extract_image_text(contents: bytes, mime_type: str) -> str:
     }
     resp = httpx.post(
         _GEMINI_URL.format(model=settings.gemini_model),
-        params={"key": settings.google_api_key},
+        headers={"x-goog-api-key": settings.google_api_key},
         json=payload,
         timeout=60.0,
     )

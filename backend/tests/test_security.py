@@ -1,8 +1,9 @@
 """Security regression tests: rate limiter, input guards, executor hardening."""
+
 import pytest
 from fastapi import HTTPException
 
-from app.rate_limit import check_rate_limit, TokenBucket
+from app.rate_limit import TokenBucket, check_rate_limit
 
 
 def _reset():
@@ -23,6 +24,7 @@ def test_rate_limiter_allows_then_blocks():
 def test_rate_limiter_window_resets():
     _reset()
     import time
+
     check_rate_limit("win-key", max_requests=1, window_seconds=1)
     with pytest.raises(HTTPException):
         check_rate_limit("win-key", max_requests=1, window_seconds=1)
@@ -60,30 +62,40 @@ def test_token_bucket_refills_gradually():
 
 
 def test_input_length_guard():
-    from app.main import _limit_text, MAX_TEXT_CHARS, MAX_QUERY_CHARS
+    from app.main import MAX_QUERY_CHARS, MAX_TEXT_CHARS, _limit_text
+
     assert _limit_text("hello", MAX_TEXT_CHARS, "Text") == "hello"
     with pytest.raises(HTTPException) as exc:
         _limit_text("x" * (MAX_QUERY_CHARS + 1), MAX_QUERY_CHARS, "Query")
     assert exc.value.status_code == 413
 
 
-def test_code_executor_output_capped():
-    from app.tools.code_executor import run_python_code, MAX_OUTPUT_CHARS
-    out, chart = run_python_code("print('y' * 200000)")
-    assert len(out) <= MAX_OUTPUT_CHARS + 100
-    assert "truncated" in out
-    assert chart is None
+def test_chart_rejects_code_and_oversized_inputs():
+    from app.tools.charts import render_chart
+
+    assert render_chart("print(2 + 2)", []) is None
+    assert render_chart("x" * 10000, []) is None
 
 
-def test_code_executor_basic_still_works():
-    from app.tools.code_executor import run_python_code
-    out, chart = run_python_code("print(2 + 2)")
-    assert out.strip() == "4"
+def test_chart_rejects_unknown_fields_and_unverified_values():
+    import json
+
+    from app.tools.charts import render_chart
+
+    points = [dict(label="West", source="S1", value=10), dict(label="East", source="S2", value=30)]
+    chart = dict(title="Share", unit="%", points=points)
+    evidence = [dict(id="S1", passage="West 10%"), dict(id="S2", passage="East 30%")]
+    assert render_chart(json.dumps(dict(chart, code="print(2)")), evidence) is None
+    assert render_chart(json.dumps(chart), evidence)[1].startswith("data:image/png;base64,")
+    points[0]["value"] = 12
+    assert render_chart(json.dumps(chart), evidence) is None
 
 
 def test_security_headers_present():
     from fastapi.testclient import TestClient
+
     from app.main import app
+
     with TestClient(app) as client:
         r = client.get("/api/health")
         assert r.headers["X-Content-Type-Options"] == "nosniff"
@@ -94,4 +106,5 @@ def test_security_headers_present():
 def test_pypdf_import_migrated():
     """PyPDF2 (abandoned, infinite-loop CVE) replaced by maintained pypdf fork."""
     import app.tools.pdf_parser as pp
+
     assert pp.PdfReader.__module__.startswith("pypdf")

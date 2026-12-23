@@ -6,7 +6,7 @@ import AgentTimeline from "./components/AgentTimeline.jsx";
 import ReportView from "./components/ReportView.jsx";
 import HistorySidebar from "./components/HistorySidebar.jsx";
 import ToolsPanel from "./components/ToolsPanel.jsx";
-import { startResearch, streamResearch, fetchMe, loginUrl, fetchReport, askFollowUp } from "./api";
+import { startResearch, streamResearch, cancelResearch, fetchMe, loginUrl, fetchReport, askFollowUp } from "./api";
 
 /* ── Brand mark: custom "R" monogram for Research ─── */
 function BrandMark({ size = 26 }) {
@@ -119,7 +119,7 @@ const NAV_ITEMS = [
       <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
     </svg>
   )},
-  { key: "ai-detect",  label: "AI Detection",     icon: (
+  { key: "ai-detect",  label: "Writing Style",     icon: (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h.01M15 9h.01M9 15h6"/>
     </svg>
@@ -144,8 +144,8 @@ const NAV_ITEMS = [
 
 const TOOL_META = {
   paraphrase: { title: "Paraphrase",        subtitle: "Rewrite text in an academic, casual, or concise style." },
-  plagiarism: { title: "Plagiarism Check",  subtitle: "Scan text for originality and get a risk assessment." },
-  "ai-detect":{ title: "AI Detection",      subtitle: "Estimate how likely a piece of text is AI-generated." },
+  plagiarism: { title: "Plagiarism Check",  subtitle: "Check up to six long sentences for verbatim matches on the public web." },
+  "ai-detect":{ title: "Writing Style",      subtitle: "Explore sentence variation, common phrases and transitions in English." },
   "pdf-chat": { title: "PDF Chat",          subtitle: "Upload a PDF and ask questions about its contents." },
   summarize:  { title: "Summarize",         subtitle: "Condense long text into clear key points." },
   gaps:       { title: "Research Gaps",     subtitle: "Surface open questions and future research directions." },
@@ -155,6 +155,11 @@ const TOOL_META = {
 const CHIP_TOOLS = ["paraphrase", "plagiarism", "ai-detect", "pdf-chat", "summarize", "gaps"];
 
 export default function App() {
+  const [session, setSession] = useState(0);
+  return <Workspace key={session} reset={() => setSession(n => n + 1)} />;
+}
+
+function Workspace({ reset }) {
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [backendSlow, setBackendSlow] = useState(false);
@@ -166,14 +171,15 @@ export default function App() {
   const [submittedQuery, setSubmittedQuery] = useState(""); // shown as the user bubble
   const [steps, setSteps] = useState([]);
   const [report, setReport] = useState("");
+  const [metadata, setMetadata] = useState({});
+  const jobRef = useRef(null);
+  const generation = useRef(0);
   const [chartPath, setChartPath] = useState(null);
   const [isRunning, setIsRunning] = useState(false);
   const [hasStarted, setHasStarted] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false); // agent activity collapsed by default
   const [error, setError] = useState(null);
   const [errorRetryable, setErrorRetryable] = useState(false);
-  // Helper pair: stream drops are retryable (backend often finishes the
-  // job anyway), other errors are not.
   const showError = (message, retryable = false) => {
     setError(message);
     setErrorRetryable(retryable);
@@ -220,28 +226,47 @@ export default function App() {
   }, [userMenuOpen]);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const token = params.get("token");
+    const token = new URLSearchParams(window.location.hash.slice(1)).get("token");
+    localStorage.removeItem("token");
     if (token) {
-      localStorage.setItem("token", token);
+      sessionStorage.setItem("token", token);
       window.history.replaceState({}, "", window.location.pathname);
     }
-    fetchMe().then(setUser).finally(() => setAuthChecked(true));
-    const t = setTimeout(() => setBackendSlow(true), 3000);
-    return () => clearTimeout(t);
+    let active = true;
+    const timer = setTimeout(() => setBackendSlow(true), 3000);
+    fetchMe().then(account => {
+      if (!active) return;
+      setUser(account);
+      setAuthChecked(true);
+      if (account) {
+        const pending = sessionStorage.getItem("job-" + account.id);
+        if (pending) {
+          const { jobId, question } = JSON.parse(pending);
+          setSubmittedQuery(question);
+          setHasStarted(true);
+          connect(jobId, account.id);
+        }
+      }
+    });
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      stopStream();
+    };
   }, []);
 
   function handleLogout() {
-    localStorage.removeItem("token");
-    setUser(null);
-    setUserMenuOpen(false);
+    if (jobRef.current) cancelResearch(jobRef.current);
+    stopStream();
+    sessionStorage.removeItem("job-" + user.id);
+    sessionStorage.removeItem("token");
+    reset();
   }
 
   function stopStream() {
-    if (closeStreamRef.current) {
-      try { closeStreamRef.current(); } catch { /* noop */ }
-      closeStreamRef.current = null;
-    }
+    generation.current++;
+    closeStreamRef.current?.();
+    closeStreamRef.current = null;
   }
 
   function handleNewChat() {
@@ -250,6 +275,8 @@ export default function App() {
     setSubmittedQuery("");
     setSteps([]);
     setReport("");
+    setMetadata({});
+    setFollowUpLoading(false);
     setChartPath(null);
     setIsRunning(false);
     setHasStarted(false);
@@ -265,88 +292,118 @@ export default function App() {
     setSidebarOpen(false);
   }
 
-  async function handleSubmit(retryQuery) {
-    const question = (retryQuery ?? query).trim();
+  function connect(jobId, userId) {
+    stopStream();
+    const run = generation.current;
+    jobRef.current = jobId;
+    setSteps([]);
+    setIsRunning(true);
+    clearError();
+    function finish() {
+      setIsRunning(false);
+      jobRef.current = null;
+      sessionStorage.removeItem("job-" + userId);
+    }
+    closeStreamRef.current = streamResearch(jobId, {
+      onReset: () => setSteps([]),
+      onStep: step => {
+        if (run === generation.current) setSteps(prev => [...prev, step]);
+      },
+      onFinal: final => {
+        if (run !== generation.current) return;
+        finish();
+        setReport(final.report);
+        setChartPath(final.chart_path);
+        setMetadata(final.metadata || {});
+        setActiveReportId(final.report_id);
+        setHistoryRefreshKey(k => k + 1);
+      },
+      onError: (message, retryable = false) => {
+        if (run !== generation.current) return;
+        if (!retryable) finish();
+        setIsRunning(false);
+        showError(message, retryable);
+      },
+    });
+  }
+
+  async function handleSubmit() {
+    const question = query.trim();
     if (!question) return;
+    if (!user) return showError("Sign in with Google to run your research question.");
+    stopStream();
+    const run = generation.current;
     setSubmittedQuery(question);
     setQuery("");
-    stopStream();
-    setSteps([]); setReport(""); setChartPath(null);
+    setSteps([]); setReport(""); setChartPath(null); setMetadata({});
     clearError(); setIsRunning(true); setHasStarted(true);
-    setActivityOpen(false); // activity stays minimized like Claude's
-    setActiveReportId(null);
-    setFollowUps([]);
+    setActivityOpen(false); setActiveReportId(null); setFollowUps([]);
     try {
       const jobId = await startResearch(question);
-      closeStreamRef.current = streamResearch(jobId, {
-        onStep: (step) => {
-          setSteps((prev) => [...prev, step]);
-          if (step.agent === "coder" && step.payload?.chart_path)
-            setChartPath(step.payload.chart_path);
-        },
-        onFinal: (final) => {
-          setReport(final.report);
-          if (final.report_id) setActiveReportId(final.report_id);
-          setIsRunning(false);
-          setHistoryRefreshKey((k) => k + 1);
-        },
-        onError: () => {
-          showError(
-            "Connection to the agent server was interrupted. Your report may "
-            + "still be generating — check history in a moment, or try again.",
-            true, // retryable: starts a fresh job for the same query
-          );
-          setIsRunning(false);
-        },
-      });
+      if (run !== generation.current) {
+        cancelResearch(jobId);
+        return;
+      }
+      sessionStorage.setItem("job-" + user.id, JSON.stringify({ jobId, question }));
+      connect(jobId, user.id);
     } catch (err) {
-      showError(err.message === "UNAUTHENTICATED"
-        ? "Please sign in to run a research query."
-        : err.message);
+      if (run !== generation.current) return;
+      showError(err.message === "UNAUTHENTICATED" ? "Please sign in again." : err.message);
       setIsRunning(false);
+      setQuery(question);
     }
   }
 
   function handleStop() {
+    if (jobRef.current && isRunning) {
+      cancelResearch(jobRef.current);
+      jobRef.current = null;
+      sessionStorage.removeItem("job-" + user.id);
+    }
     stopStream();
     setIsRunning(false);
-    setSteps((prev) => [...prev, {
-      agent: "system",
-      status: "completed",
-      message: "Stopped by you. The partial work was discarded — ask again anytime.",
-    }]);
+    setFollowUpLoading(false);
+    setSteps(prev => [...prev, { agent: "system", status: "completed", message: "Stopped by you." }]);
   }
 
   async function handleFollowUp() {
     const question = query.trim();
     if (!question || !activeReportId || followUpLoading) return;
     clearError();
+    const run = generation.current;
     const history = followUps;
     setFollowUps((prev) => [...prev, { role: "user", content: question }]);
     setQuery("");
     setFollowUpLoading(true);
     try {
       const answer = await askFollowUp(activeReportId, question, history);
+      if (run !== generation.current) return;
       setFollowUps((prev) => [...prev, { role: "assistant", content: answer }]);
     } catch (err) {
+      if (run !== generation.current) return;
       showError(err.message === "UNAUTHENTICATED"
         ? "Please sign in to ask follow-up questions."
         : err.message);
     } finally {
-      setFollowUpLoading(false);
+      if (run === generation.current) setFollowUpLoading(false);
     }
   }
 
   async function handleSelectHistoryReport(reportId) {
     stopStream();
+    const run = generation.current;
+    setReport(""); setMetadata({}); setChartPath(null);
+    setFollowUpLoading(false); setIsRunning(false);
     clearError(); setSteps([]); setHasStarted(true);
     setActiveReportId(reportId);
     setFollowUps([]);
     setActivePage("research");
     try {
       const r = await fetchReport(reportId);
+      if (run !== generation.current) return;
+      setMetadata(r.metadata || {});
       setSubmittedQuery(r.query); setQuery(""); setReport(r.report_markdown); setChartPath(r.chart_path);
-    } catch (err) { showError(err.message); }
+    } catch (err) { if (run === generation.current) showError(err.message); }
   }
 
   if (!authChecked) {
@@ -425,12 +482,12 @@ export default function App() {
         </nav>
 
         {/* History lives INSIDE the sidebar */}
-        <HistorySidebar
+        {user && <HistorySidebar
           onSelect={handleSelectHistoryReport}
           refreshKey={historyRefreshKey}
           activeId={activeReportId}
           onNavigate={() => setSidebarOpen(false)}
-        />
+        />}
 
         <div className="sidebar-bottom">
           <button
@@ -529,9 +586,9 @@ export default function App() {
               <button
                 type="button"
                 className="error-retry"
-                onClick={() => { clearError(); handleSubmit(submittedQuery); }}
+                onClick={() => connect(jobRef.current, user.id)}
               >
-                Try again
+                Reconnect
               </button>
             )}
           </div>
@@ -590,7 +647,7 @@ export default function App() {
 
               {report && (
                 <Rise className="convo-block" delay={0.1}>
-                  <ReportView report={report} chartPath={chartPath} isRunning={isRunning} hasStarted={hasStarted} />
+                  <ReportView report={report} metadata={metadata} chartPath={chartPath} />
                 </Rise>
               )}
 
@@ -599,7 +656,7 @@ export default function App() {
                   <div className="eyebrow">Follow-up</div>
                   {followUps.map((turn, i) => (
                     <div key={i} className={turn.role === "user" ? "followup-q" : "followup-a markdown-body"}>
-                      {turn.role === "user" ? turn.content : turn.content}
+                      {turn.content}
                     </div>
                   ))}
                   {followUpLoading && <div className="followup-a">Thinking…</div>}
@@ -616,7 +673,7 @@ export default function App() {
                     isRunning={isRunning || followUpLoading}
                     placeholder={report && activeReportId
                       ? "Ask a follow-up about this report…"
-                      : "Ask a follow-up question…"}
+                      : "Ask a research question…"}
                   />
                 </Rise>
               )}
@@ -652,6 +709,7 @@ export default function App() {
                   placeholder="Ask a research question…"
                 />
               </motion.div>
+              {!user && <a href={loginUrl()} className="guest-login">Sign in with Google to start researching</a>}
               <div className="chip-row">
                 {CHIP_TOOLS.map((key, idx) => {
                   const item = NAV_ITEMS.find((n) => n.key === key);
@@ -681,7 +739,8 @@ export default function App() {
               <h1 className="tool-page-title">{TOOL_META[activePage].title}</h1>
               <p className="tool-page-subtitle">{TOOL_META[activePage].subtitle}</p>
             </Rise>
-            <ToolsPanel activeTool={activePage} setActiveTool={setActivePage} />
+            {user ? <ToolsPanel activeTool={activePage} />
+              : <a href={loginUrl()} className="guest-login">Sign in with Google to use this tool</a>}
           </motion.div>
         )}
         </AnimatePresence>

@@ -5,11 +5,13 @@ Breaks a broad, open-ended research query into a small set of
 concrete, independently-answerable sub-tasks. This is the first node
 in the graph and sets up everything the Researcher agent will do.
 """
+
 import json
 import re
+
+from app.config import settings
 from app.state import AgentState
 from app.tools.llm import call_llm
-from app.config import settings
 
 SYSTEM_PROMPT = """You are a research planning agent. Given a broad research \
 question, break it into a small number of concrete, independently \
@@ -52,8 +54,8 @@ def _parse_subtasks(raw: str, fallback_query: str) -> list[str]:
         pass
 
     # Fallback: split on newlines/numbering if JSON parsing failed
-    lines = [re.sub(r"^[\d\.\-\)\s]+", "", l).strip() for l in cleaned.split("\n")]
-    lines = [l for l in lines if l]
+    lines = [re.sub(r"^[\d\.\-\)\s]+", "", line).strip() for line in cleaned.split("\n")]
+    lines = [line for line in lines if line]
     if lines:
         return lines[: settings.max_subtasks]
 

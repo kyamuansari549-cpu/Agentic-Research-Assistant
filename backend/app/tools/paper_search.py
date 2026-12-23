@@ -28,9 +28,10 @@ a scholarly API is down or rate-limited.
 """
 import re
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from typing import List, Dict, Optional, Tuple
+from threading import RLock
 
 import httpx
 
@@ -47,30 +48,35 @@ ARXIV_NS = {"atom": "http://www.w3.org/2005/Atom"}
 
 # In-memory cache: same query asked twice (common when re-running /
 # demoing) returns instantly instead of re-hitting 3 APIs + Unpaywall.
-_paper_cache: Dict[Tuple[str, int], Tuple[float, List[Dict]]] = {}
+_paper_cache: dict[tuple[str, int], tuple[float, list[dict]]] = {}
 PAPER_CACHE_TTL_SECONDS = 3600
 PAPER_CACHE_MAX_ENTRIES = 200
+_cache_lock = RLock()
 
 
-def _cache_get(query: str, max_results: int) -> Optional[List[Dict]]:
-    hit = _paper_cache.get((_norm_title(query), max_results))
-    if hit and time.time() - hit[0] < PAPER_CACHE_TTL_SECONDS:
-        print(f"[paper_search] cache hit for {query!r}", flush=True)
-        return hit[1]
+def _cache_get(query: str, max_results: int) -> list[dict] | None:
+    with _cache_lock:
+        hit = _paper_cache.get((_norm_title(query), max_results))
+        if hit and time.monotonic() - hit[0] < PAPER_CACHE_TTL_SECONDS:
+            return hit[1]
     return None
 
 
-def _cache_put(query: str, max_results: int, papers: List[Dict]) -> None:
-    if len(_paper_cache) >= PAPER_CACHE_MAX_ENTRIES:
-        _paper_cache.clear()
-    _paper_cache[(_norm_title(query), max_results)] = (time.time(), papers)
+def _cache_put(query: str, max_results: int, papers: list[dict]) -> None:
+    key = _norm_title(query)
+    if not key or not papers:
+        return
+    with _cache_lock:
+        if len(_paper_cache) >= PAPER_CACHE_MAX_ENTRIES:
+            _paper_cache.pop(next(iter(_paper_cache)))
+        _paper_cache[(key, max_results)] = (time.monotonic(), papers)
 
 
 def _norm_title(title: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", (title or "").lower())
+    return " ".join(unicodedata.normalize("NFC", title or "").casefold().split())
 
 
-def _dedup_key(p: Dict) -> str:
+def _dedup_key(p: dict) -> str:
     if p.get("doi"):
         return "doi:" + p["doi"].lower()
     if p.get("arxiv_id"):
@@ -82,7 +88,7 @@ def _dedup_key(p: Dict) -> str:
 # Source 1: Semantic Scholar
 # ---------------------------------------------------------------------------
 
-def _search_semanticscholar(query: str, limit: int) -> List[Dict]:
+def _search_semanticscholar(query: str, limit: int) -> list[dict]:
     try:
         headers = {}
         if settings.semanticscholar_api_key:
@@ -96,7 +102,7 @@ def _search_semanticscholar(query: str, limit: int) -> List[Dict]:
         resp.raise_for_status()
         data = resp.json().get("data", [])
     except Exception as exc:  # noqa: BLE001 -- API down / rate-limited / no net
-        print(f"[paper_search] Semantic Scholar failed: {exc}", flush=True)
+        print(f"[paper_search] Semantic Scholar failed: {type(exc).__name__}", flush=True)
         return []
 
     papers = []
@@ -125,12 +131,12 @@ def _search_semanticscholar(query: str, limit: int) -> List[Dict]:
 # Source 2: arXiv
 # ---------------------------------------------------------------------------
 
-def _arxiv_id_from(abs_url: str) -> Optional[str]:
+def _arxiv_id_from(abs_url: str) -> str | None:
     m = re.search(r"arxiv\.org/abs/([0-9]+\.[0-9]+(?:v\d+)?|[a-z\-]+/\d+)", abs_url or "")
     return m.group(1) if m else None
 
 
-def _search_arxiv(query: str, limit: int) -> List[Dict]:
+def _search_arxiv(query: str, limit: int) -> list[dict]:
     try:
         resp = httpx.get(
             ARXIV_URL,
@@ -146,7 +152,7 @@ def _search_arxiv(query: str, limit: int) -> List[Dict]:
         resp.raise_for_status()
         root = ET.fromstring(resp.text)
     except Exception as exc:  # noqa: BLE001
-        print(f"[paper_search] arXiv failed: {exc}", flush=True)
+        print(f"[paper_search] arXiv failed: {type(exc).__name__}", flush=True)
         return []
 
     papers = []
@@ -188,7 +194,7 @@ def _search_arxiv(query: str, limit: int) -> List[Dict]:
 # Source 3: OpenAlex (fallback)
 # ---------------------------------------------------------------------------
 
-def _decode_abstract(inverted: Optional[Dict]) -> str:
+def _decode_abstract(inverted: dict | None) -> str:
     if not inverted:
         return ""
     try:
@@ -199,7 +205,7 @@ def _decode_abstract(inverted: Optional[Dict]) -> str:
         return ""
 
 
-def _search_openalex(query: str, limit: int) -> List[Dict]:
+def _search_openalex(query: str, limit: int) -> list[dict]:
     try:
         params = {
             "search": query,
@@ -212,7 +218,7 @@ def _search_openalex(query: str, limit: int) -> List[Dict]:
         resp.raise_for_status()
         results = resp.json().get("results", [])
     except Exception as exc:  # noqa: BLE001
-        print(f"[paper_search] OpenAlex failed: {exc}", flush=True)
+        print(f"[paper_search] OpenAlex failed: {type(exc).__name__}", flush=True)
         return []
 
     papers = []
@@ -252,7 +258,7 @@ def _search_openalex(query: str, limit: int) -> List[Dict]:
 # Source 4: Unpaywall -- legal OA PDF lookup by DOI
 # ---------------------------------------------------------------------------
 
-def _unpaywall_pdf(doi: str) -> Optional[str]:
+def _unpaywall_pdf(doi: str) -> str | None:
     if not doi or not settings.unpaywall_email:
         return None
     try:
@@ -277,7 +283,7 @@ RELEVANCE_SYSTEM = (
 )
 
 
-def filter_relevant_papers(query: str, papers: List[Dict], max_keep: int = 6) -> List[Dict]:
+def filter_relevant_papers(query: str, papers: list[dict], max_keep: int = 6) -> list[dict]:
     """LLM relevance gate.
 
     Scholarly APIs (especially the OpenAlex/arXiv fallbacks) rank loosely:
@@ -314,19 +320,13 @@ def filter_relevant_papers(query: str, papers: List[Dict], max_keep: int = 6) ->
             temperature=0.0,
         )
     except Exception as exc:  # noqa: BLE001 -- LLM down: don't break research
-        print(f"[paper_search] relevance filter failed: {exc}", flush=True)
+        print(f"[paper_search] relevance filter failed: {type(exc).__name__}", flush=True)
         return papers[:max_keep]
 
     if "NONE" in resp.upper():
-        dropped = ", ".join(f"[{i + 1}] {(p.get('title') or '')[:70]}" for i, p in enumerate(papers))
-        print(
-            f"[paper_search] relevance filter: dropped all {len(papers)} "
-            f"candidates: {dropped}",
-            flush=True,
-        )
         return []
 
-    keep: List[Dict] = []
+    keep: list[dict] = []
     for n in re.findall(r"\d+", resp):
         idx = int(n) - 1
         if 0 <= idx < len(papers) and papers[idx] not in keep:
@@ -347,11 +347,11 @@ def filter_relevant_papers(query: str, papers: List[Dict], max_keep: int = 6) ->
 # Merge / dedupe / public entry point
 # ---------------------------------------------------------------------------
 
-def _merge(primary: List[Dict], secondary: List[Dict]) -> List[Dict]:
+def _merge(primary: list[dict], secondary: list[dict]) -> list[dict]:
     """Dedupe by DOI -> arXiv id -> title. Keeps the richer (primary)
     record, but backfills a missing pdf_url / abstract from the other."""
-    merged: Dict[str, Dict] = {}
-    order: List[str] = []
+    merged: dict[str, dict] = {}
+    order: list[str] = []
     for p in primary + secondary:
         key = _dedup_key(p)
         if key in merged:
@@ -367,7 +367,7 @@ def _merge(primary: List[Dict], secondary: List[Dict]) -> List[Dict]:
     return [merged[k] for k in order]
 
 
-def search_papers(query: str, max_results: int = 6) -> List[Dict]:
+def search_papers(query: str, max_results: int = 6) -> list[dict]:
     """
     Returns up to max_results normalized paper dicts:
     {title, authors, venue, year, abstract, doi, arxiv_id, url,
@@ -416,7 +416,7 @@ def search_papers(query: str, max_results: int = 6) -> List[Dict]:
     papers.sort(key=lambda p: (not p.get("pdf_url"),))
 
     print(
-        f"[paper_search] query={query!r} -> {len(papers)} papers "
+        f"[paper_search] retrieved {len(papers)} papers "
         f"({sum(1 for p in papers if p.get('pdf_url'))} with PDF)",
         flush=True,
     )

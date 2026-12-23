@@ -13,15 +13,16 @@ still runs for anyone who hasn't set up Tavily yet. Retried with backoff
 since it's the less reliable path.
 """
 import time
-from typing import List, Dict
+
 from duckduckgo_search import DDGS
+
 from app.config import settings
 
 MAX_RETRIES = 3
 BASE_DELAY_SECONDS = 3
 
 
-def web_search(query: str, max_results: int = 5) -> List[Dict[str, str]]:
+def web_search(query: str, max_results: int = 5) -> list[dict[str, str]]:
     """
     Returns a list of {title, href, body} dicts for the query.
     Tries Tavily first if a key is configured (reliable, no rate-limit

@@ -1,0 +1,159 @@
+import asyncio
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import db, jobs, usage
+from app.agents import critic, researcher, writer
+from app.config import settings
+from app.graph import research_graph
+from app.main import app
+from app.tools import llm
+from app.tools.evidence import check_draft, collect
+
+
+def run():
+    return research_graph.invoke({"job_id": "test", "query": "Compare panel efficiency"})
+
+
+def test_claim_checked_and_linked(providers):
+    report = run()
+    assert report["review_status"] == "approved"
+    assert "[S1](https://example.test/study)" in report["final_report"]
+    assert providers[0]["body"] in critic.call_llm.call_args.args[1]
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "Uncited assertion.",
+        "Wrong source [S3]",
+        "Unsupported 95% [S1]",
+        "[Invented](https://unrelated.test) [S1]",
+        "",
+        "## Headings only",
+    ],
+)
+def test_invalid_claims_need_review(providers, draft):
+    clean, issues, _ = check_draft(draft, collect(providers))
+    assert issues
+    assert "unrelated.test" not in clean
+
+
+def test_no_sources_no_approval(providers):
+    researcher._throttled_search.return_value = []
+    report = run()
+    assert report["review_status"] == "revision_limit_reached"
+    assert not report["approved"]
+    writer.call_llm.assert_not_called()
+
+
+def test_revision_can_fix_invalid_source(providers):
+    writer.call_llm.side_effect = ["A bad reference [S4]", "The panels reached 22% [S1]"]
+    report = run()
+    assert report["approved"] and report["revision_count"] == 1
+    assert "Unknown source" in researcher._throttled_search.call_args.args[0]
+    assert researcher._fetch_and_filter_papers.call_count == 1
+
+
+def test_full_job_persists_feedback_and_replays_without_new_calls(providers, user):
+    u, headers = user
+    critic.call_llm.return_value = "VERDICT: REVISE\nFEEDBACK: Missing comparison."
+    writer.call_llm.return_value = "Missing [example](https://invented.test/paper) [S2]"
+    with TestClient(app) as api:
+        job = api.post("/api/research", json={"query": "Compare"}, headers=headers).json()["job_id"]
+        endpoint = f"/api/research/{job}/stream"
+        assert api.get(endpoint).status_code == 401
+        for _ in range(60):
+            if jobs.read(job, u["id"])["state"] in ("done", "failed"):
+                break
+            time.sleep(0.1)
+        assert jobs.read(job, u["id"])["state"] == "done"
+        first = api.get(endpoint, headers=headers)
+        assert "event: final_report" in first.text
+        assert api.get(endpoint, headers=headers).text == first.text
+        assert critic.call_llm.call_count == 2
+        rows = api.get("/api/reports", headers=headers).json()
+        assert len(rows) == 1
+        report = api.get("/api/reports/" + rows[0]["id"], headers=headers).json()
+        assert report["metadata"]["review_status"] == "revision_limit_reached"
+        assert "Missing comparison" in report["metadata"]["critic_feedback"]
+        assert "invented.test" not in report["report_markdown"]
+
+
+def test_cancel_and_job_ownership(user):
+    u, _ = user
+    jid = jobs.enqueue(u["id"], "Question")
+    assert not jobs.read(jid, "other")
+    assert not jobs.cancel(jid, "other")
+    task = jobs.claim()
+    assert jobs.claim() is None
+    assert jobs.cancel(jid, u["id"])
+    assert not jobs.save(task, [], "done", {"final_report": "late"})
+    assert db.list_reports(u["id"]) == []
+
+
+def test_stale_lease_recovery(user, monkeypatch):
+    u, _ = user
+    jid = jobs.enqueue(u["id"], "Question")
+    stale = jobs.claim()
+    monkeypatch.setattr(jobs, "LEASE_SECONDS", -1)
+    replacement = jobs.claim()
+    assert replacement["id"] == jid and replacement["owner"] != stale["owner"]
+    assert not jobs.save(stale, [])
+    assert jobs.save(replacement, [])
+
+
+def test_terminal_provider_error(providers, user):
+    u, _ = user
+    writer.call_llm.side_effect = RuntimeError("private provider detail")
+    jid = jobs.enqueue(u["id"], "Question")
+    asyncio.run(jobs.process(jobs.claim()))
+    row = jobs.read(jid, u["id"])
+    assert row["state"] == "failed"
+    assert "private provider" not in row["events"]
+    assert db.list_reports(u["id"]) == []
+
+
+def test_model_fallback_and_tracker(monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(settings, "google_api_key", "fixture")
+    monkeypatch.setattr(settings, "llm_fallback_enabled", True)
+    monkeypatch.setattr(llm, "_groq_client", object())
+    monkeypatch.setattr(
+        llm, "_call_groq_once", Mock(side_effect=llm._TransientLLMError("groq", 429))
+    )
+    monkeypatch.setattr(llm.time, "sleep", lambda seconds: None)
+    response = Mock(status_code=200)
+    response.json.return_value = {
+        "candidates": [{"content": {"parts": [{"text": "answer"}]}}],
+        "usageMetadata": {"promptTokenCount": 40, "totalTokenCount": 60},
+    }
+    monkeypatch.setattr(llm.httpx, "post", Mock(return_value=response))
+    monkeypatch.setattr(settings, "gemini_input_per_million", 1.0)
+    monkeypatch.setattr(settings, "gemini_output_per_million", 2.0)
+    token = usage.current.set(usage.Usage())
+    try:
+        assert llm.call_llm("system", "input") == "answer"
+        stats = usage.current.get().summary()
+        assert stats["tokens"] == 60 and stats["estimated_usd"] == 0.00008
+        usage.current.get().record("groq", settings.max_job_tokens, 0)
+        with pytest.raises(usage.BudgetReached):
+            llm.call_llm("system", "input")
+    finally:
+        usage.current.reset(token)
+
+
+def test_old_reports_upgrade(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "_DB_PATH", str(tmp_path / "legacy.db"))
+    with db.get_conn() as conn:
+        conn.execute(
+            "CREATE TABLE reports (id TEXT, user_id TEXT, created_at REAL, report_markdown TEXT)"
+        )
+        conn.execute("INSERT INTO reports VALUES ('r','u',0,'Earlier report')")
+    db.init_db()
+    db.init_db()
+    assert db.get_report("u", "r")["metadata"] == {}
+    assert db.get_report("u", "r")["report_markdown"] == "Earlier report"
