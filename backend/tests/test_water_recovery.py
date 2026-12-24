@@ -115,3 +115,33 @@ def test_unrelated_forecast_is_not_a_baseline():
         [dict(id="S1", passage=passage)],
     )[1]
     assert check_draft("By 2050 demand rises by 55% [S1].", [dict(id="S1", passage=passage)])[1]
+
+
+@pytest.mark.parametrize("separate", [False, True])
+def test_multiple_unchanged_forecasts(monkeypatch, separate):
+    lines = [
+        "## Water",
+        "Water availability varies by region [S1].",
+        "By 2025, people could be living in stressed regions [S1].",
+        "",
+        "Demand will increase by 55% by 2050 compared to current levels [S1].",
+        "Consumption may grow by 20-30% by 2050 relative to current levels [S1].",
+    ]
+    if separate:
+        lines[3] = "## Forecasts"
+    draft = "\n".join(lines)
+    evidence = [dict(id="S1", title="Study", passage=draft)]
+    flags = check_draft(draft, evidence)[1]
+    assert len(flags) == 3
+    edits = [dict(line=i, text=lines[i-1]) for i in (3, 5, 6)]
+    monkeypatch.setattr(writer, "call_llm", Mock(return_value=json.dumps(dict(edits=edits))))
+    audit = {}
+    result, reason = writer.repair(
+        dict(query="Water", draft_report=draft, citation_issues=flags), evidence, audit
+    )
+    if separate:
+        assert result == draft and reason and not audit["deleted"]
+    else:
+        assert result == "\n".join(lines[:2]) and not reason
+        assert audit["omitted_projections"] == [3, 5, 6]
+        assert not audit["pending"]

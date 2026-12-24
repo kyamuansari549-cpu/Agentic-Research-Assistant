@@ -78,7 +78,7 @@ def repair(state, evidence, audit=None):
     eligible = {index for index, line in enumerate(lines, 1) if line.strip()}
     allowed = set(state.get("edit_lines", [])) & (eligible | {0})
     claim_lines = {c["claim_id"]: c["line"] for c in extract_claims(original)}
-    baseline_lines = set()
+    projection_lines = set()
 
     def report_issue(n, message):
         ids = [cid for cid, line in claim_lines.items() if line == n]
@@ -89,8 +89,8 @@ def repair(state, evidence, audit=None):
         match = re.search(r"\bC\d+\b", problem)
         if match and match[0] in claim_lines:
             allowed.add(claim_lines[match[0]])
-            if "explicit baseline year" in problem:
-                baseline_lines.add(claim_lines[match[0]])
+            if "explicit baseline year" in problem or "past deadline as future" in problem:
+                projection_lines.add(claim_lines[match[0]])
     if state.get("citation_issues") and not allowed - {0}:
         allowed.update(i for i in eligible if not lines[i-1].lstrip().startswith("#")
                        and check_draft(lines[i-1], evidence)[1])
@@ -215,23 +215,40 @@ Do not delete the entire report."""
             break
         for n in pending:
             errors.setdefault(n, "No edit returned.")
-    # After bounded retries, omit only an isolated ungrounded projection.
-    # Keep the draft for review if omission would erase a section or other claims.
-    if len(pending) == 1 and pending <= baseline_lines:
-        n = next(iter(pending))
-        remaining = [s for s in new_lines[n:] if s.strip()]
-        candidate = "\n".join(new_lines[:n-1] + new_lines[n:] + appends)
-        if (len(extract_claims(lines[n-1])) == 1 and remaining
-                and not remaining[0].lstrip().startswith("#")
-                and not check_draft(candidate, evidence)[1]):
-            new_lines[n-1] = ""
-            pending.remove(n)
-            audit["deleted"].append(n)
-            audit["omitted_projection"] = n
+    # Check omissions together: validating one removal at a time fails when
+    # the remaining lines contain other unresolved forecasts.
+    omissions = pending & projection_lines
+    if omissions and omissions == pending and len(omissions) <= 3 and audit["attempts"] == 2:
+        candidate = new_lines.copy()
+        for n in omissions:
+            line = lines[n-1]
+            flags = check_draft(line, evidence)[1]
+            if (len(extract_claims(line)) == 1 and not line.lstrip().startswith(("#", "|", ">"))
+                    and any("explicit baseline year" in f or "past deadline as future" in f for f in flags)):
+                candidate[n-1] = ""
+        section = 0
+        affected, retained = set(), set()
+        for n, line in enumerate(candidate, 1):
+            if line.lstrip().startswith("#"):
+                section = n
+            elif n in omissions:
+                affected.add(section)
+            elif CITATION.search(line):
+                retained.add(section)
+        if (all(not candidate[n-1] for n in omissions) and affected <= retained
+                and not check_draft("\n".join(candidate + appends), evidence)[1]):
+            new_lines = candidate
+            pending.difference_update(omissions)
+            audit["deleted"].extend(sorted(omissions))
+            audit["omitted_projections"] = sorted(omissions)
+            if len(omissions) == 1:
+                audit["omitted_projection"] = next(iter(omissions))
     result = "\n".join([line for line in new_lines if line.strip()] + appends)
     if not any(c["source_ids"] for c in extract_claims(result) if not c.get("is_heading")):
         pending = allowed
         audit["deleted"] = []
+        audit.pop("omitted_projections", None)
+        audit.pop("omitted_projection", None)
         errors = dict.fromkeys(allowed, "No cited claim would remain.")
     audit.update(applied=sorted(allowed - pending), pending=sorted(pending),
                  reasons=[f"Line {n}: {errors[n]}" for n in sorted(pending)])
