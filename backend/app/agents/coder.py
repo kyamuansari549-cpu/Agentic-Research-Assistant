@@ -17,6 +17,14 @@ Never invent or extrapolate data. Never write code."""
 def coder_node(state):
     evidence = state.get("evidence", [])
     empty = {"code_used": False, "code_output": None, "chart_path": None}
+    # A corroboration pass edits prose. Reuse the chart only while its
+    # cited records remain in the stable evidence registry.
+    if state.get("has_draft") and state.get("revision_count"):
+        refs = set(re.findall(r"\[(S\d+)\]", state.get("code_output") or ""))
+        if state.get("chart_path") and refs and refs <= {s["id"] for s in evidence}:
+            return {key: state.get(key) for key in empty}
+        if state.get("verification_queries"):
+            return empty
     # Descriptive questions often contain dates and chemical formulas, not chart data.
     if state.get("options", {}).get("format") != "comparison" and not re.search(
         r"\b(chart|graph|plot|compare|comparison|versus|vs|trend\w*|percent\w*|statistics|rates?|growth|data visualization)\b",
@@ -26,7 +34,11 @@ def coder_node(state):
         return empty
     # The renderer needs two measurements. Skip sources with no numeric data.
     numeric = [s for s in evidence if NUMBER.search(s["passage"])]
-    if sum(len(NUMBER.findall(s["passage"])) for s in numeric) < 2:
+    measurements = {
+        value.strip() for source in numeric for value in NUMBER.findall(source["passage"])
+        if not re.fullmatch(r"(?:19|20)\d{2}", value.strip())
+    }
+    if len(measurements) < 2:
         return empty
     raw = call_llm(PROMPT, state["query"] + "\n" + source_block(numeric[:6]), task="chart")
     chart = render_chart(raw, evidence)

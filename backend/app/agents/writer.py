@@ -118,7 +118,8 @@ def repair(state, evidence, audit=None):
     diagnostics = []
     for index in sorted(allowed):
         if index:
-            _, issues, _ = check_draft(lines[index - 1], evidence)
+            target = lines[index - 1]
+            _, issues, _ = check_draft(target, evidence, heading_only=target.lstrip().startswith("#"))
             if issues:
                 diagnostics.append(f"{index}: {' '.join(report_issue(index, issue) for issue in issues)}")
     context = ("\n".join(f"{i}: {line}" for i, line in enumerate(lines, 1))
@@ -142,6 +143,7 @@ is absent. Never append a paraphrase of an existing claim. Preserve qualificatio
 Use original line numbers, including during a retry. For a percentage change use a passage explicitly naming the baseline year,
 target year, quantity and scenario. Do not infer dates from unrelated forecasts.
 If no such evidence exists, omit that percentage or explicitly delete the line.
+Replace factual headings with neutral subject headings, retaining Markdown heading markers.
 When a conclusion repeats a body claim, keep only the distinct supported
 implication or delete the redundant line. Do not just rephrase it.
 Do not delete the entire report."""
@@ -195,7 +197,10 @@ Do not delete the entire report."""
             elif n and value == lines[n-1].strip():
                 problem = "The line was unchanged."
             else:
-                _, problems, _ = check_draft(value, evidence)
+                heading = bool(n and lines[n-1].lstrip().startswith("#"))
+                _, problems, _ = check_draft(value, evidence, heading_only=heading)
+                if heading != value.startswith("#") or (heading and not value.strip("# ")):
+                    problems = ["Preserve the line type and use a nonempty neutral heading."]
                 if problems:
                     problem = report_issue(n, problems[0])
                 elif any(CITATION.sub("", text).strip() == CITATION.sub("", value).strip()

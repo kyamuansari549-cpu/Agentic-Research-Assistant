@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 from app.tools.evidence import (
     CITATION,
+    VEHICLE_TOPIC,
     canonical_url,
     content_terms,
     eligible_for_research,
@@ -24,6 +25,10 @@ RISK = re.compile(
 
 
 def domains(query):
+    if VEHICLE_TOPIC.search(query) and re.search(
+        r"\b(?:cars?|vehicles?|automotive|sales|phevs?|hevs?|evs?|automobiles?)\b", query, re.IGNORECASE
+    ):
+        return ["iea.org", "europa.eu", "energy.gov", "theicct.org", "acea.auto"]
     if re.search(
         r"\b(water|freshwater|groundwater|drought|sanitation|hydrolog\w*)\b", query, re.IGNORECASE
     ):

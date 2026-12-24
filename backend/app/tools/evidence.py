@@ -42,6 +42,7 @@ TRACKING_PARAMS = {
     "ref", "ref_src", "source", "campaign",
 }
 AUTHORITY_DOMAINS = {
+    "iea.org", "energy.gov", "europa.eu", "acea.auto", "theicct.org", "bts.gov",
     "nasa.gov", "noaa.gov", "epa.gov", "who.int", "nih.gov", "cdc.gov",
     "unwater.org", "unesco.org", "fao.org", "un.org", "unicef.org", "wri.org", "ipcc.ch",
     "unep.org", "wmo.int", "worldbank.org", "imf.org", "oecd.org",
@@ -259,6 +260,20 @@ def score_record(record: dict, query: str, angles=(), entities=()) -> dict:
     }
 
 
+VEHICLE_TOPIC = re.compile(
+    r"\b(?:phevs?|hevs?|evs?|hybrids?|electric (?:cars?|vehicles?))\b", re.IGNORECASE
+)
+ACCESSORIES = re.compile(
+    r"\b(?:floor mats?|seat covers?|car covers?|accessories|cargo liners?|"
+    r"replacement parts?|wiper blades?|phone holders?|key fobs?)\b", re.IGNORECASE
+)
+
+
+def _off_topic_product(query, title):
+    return (VEHICLE_TOPIC.search(query) and not ACCESSORIES.search(query)
+            and ACCESSORIES.search(title))
+
+
 def _matches_focus(query, text):
     # Distinguish upper-atmosphere depletion from surface air quality.
     if re.search(r"\b(ozone[- ]layer|stratospheric ozone|ozone depletion|ozone hole)\b", query, re.IGNORECASE):
@@ -360,6 +375,10 @@ def select_evidence(records, query=None, angles=(), entities=(), limit=24):
                 "dictionary_like": False,
             }
         )
+        if query and _off_topic_product(query, title):
+            metrics["rejected_irrelevant"] += 1
+            metrics["rejected"] += 1
+            continue
         if (query and not _matches_focus(query, title)
                 and re.search(r"ground[- ]level ozone|tropospheric ozone", title, re.IGNORECASE)
                 and not re.search(r"ground[- ]level|tropospher", query, re.IGNORECASE)):
@@ -718,7 +737,7 @@ def projection_error(text, passage):
     return ""
 
 
-def check_draft(draft, evidence):
+def check_draft(draft, evidence, *, heading_only=False):
     """Reject unregistered citations and validate claims deterministically."""
     registry = {source["id"]: source for source in evidence or []}
     problems = []
@@ -753,7 +772,9 @@ def check_draft(draft, evidence):
             problems.append(f"Duplicate claim {claim['claim_id']}.")
         if claim.get("is_heading"):
             factual_heading = bool(
-                numbers(text)
+                numbers(re.sub(r"\b(?:19|20)\d{2}\b", "", text))
+                or re.search(r"\b(?:will|reached|grew|declined|doubled|tripled|surged|"
+                             r"peaked|exceeded|outpaced|overtook|projected|expected)\b", text, re.IGNORECASE)
                 or re.search(
                     r"\b(caused|causes|increased|decreased|fell|rose|higher|lower|"
                     r"better|worse|because|due to)\b",
@@ -790,7 +811,9 @@ def check_draft(draft, evidence):
                         and len(shared) / min(len(words), len(terms)) >= 0.6):
                     problems.append(f"Claim {cid} may repeat the causal explanation in {other}. Distinguish the mechanisms.")
                     break
-                if len(years) >= 2 and len((words & terms) - years) >= 3:
+                if (len(years) >= 2 and values == numbers(text)
+                        and len(shared - years) >= 3
+                        and len(shared - years) / max(1, min(len(words - years), len(terms - years))) >= 0.75):
                     problems.append(f"Claim {cid} repeats dates from {other}. Consolidate projections or explain the difference.")
                     break
                 if (len(terms) >= 7 and values == numbers(text) and len(words & terms) / min(len(words), len(terms)) >= 0.9
@@ -822,7 +845,7 @@ def check_draft(draft, evidence):
                 problems.append(
                     f"A unit in claim {claim['claim_id']} differs from its cited passages."
                 )
-    if not factual_claims or not cited:
+    if not heading_only and (not factual_claims or not cited):
         problems.append("No supported claims could be checked.")
     return (
         draft or "The writer returned no readable claims.",

@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from app.agents import critic, writer
+from app.agents import coder, critic, writer
 from app.tools import corroboration, evidence, llm
 from evaluation.benchmark import load_topics
 
@@ -90,3 +90,49 @@ def test_groq_verifier_budget(monkeypatch):
     llm._call_groq_once("review", "sample", 0, llm.TASK_OUTPUT_CAPS["verify"], verify=True)
     assert create.call_args.kwargs["extra_body"]["reasoning_effort"] == "low"
     assert create.call_args.kwargs["max_tokens"] == 4096
+
+
+def test_hybrid_trends_reject_accessories_but_allow_direct_query():
+    query = "hybrid vehicle trend in 2026"
+    record = dict(title="Trending Car Floor Mats for 2026 Honda CR-V Hybrid",
+                  body="Hybrid vehicle trend in 2026. Car floor mats for hybrid vehicles.",
+                  url="https://shop.example.org/mats")
+    sources, metrics = evidence.select_evidence([record], query)
+    assert not sources and metrics["rejected_irrelevant"] == 1
+    assert evidence.select_evidence([record], "2026 hybrid car floor mats")[0]
+    assert "iea.org" in corroboration.domains(query)
+
+
+def test_heading_edit_checks_heading_without_requiring_body(monkeypatch):
+    body = "Hybrid registrations rose in 2026 [S1]."
+    sources = [dict(id="S1", title="Registrations", passage=body)]
+    draft = "# Registrations rose 50%\n" + body
+    flags = evidence.check_draft(draft, sources)[1]
+    assert any("Factual heading" in f for f in flags)
+    model = Mock(return_value='{"1":"# Hybrid registrations in 2026"}')
+    monkeypatch.setattr(writer, "call_llm", model)
+    result, error = writer.repair(dict(query="hybrids", draft_report=draft,
+                                       citation_issues=flags), sources)
+    assert not error and result == "# Hybrid registrations in 2026\n" + body
+    assert not evidence.check_draft(result, sources)[1]
+    assert evidence.check_draft("# Hybrid registrations in 2026", sources)[1]
+
+
+def test_distinct_series_can_share_forecast_period():
+    draft = ("Hybrid vehicle sales in Europe rose from 12% in 2024 to 18% in 2026 [S1].\n"
+             "Hybrid vehicle sales in Asia rose from 22% in 2024 to 29% in 2026 [S2].")
+    sources = [dict(id="S1", passage=draft), dict(id="S2", passage=draft)]
+    assert not evidence.check_draft(draft, sources)[1]
+
+
+def test_chart_reuse_and_year_only_skip(monkeypatch):
+    model = Mock(side_effect=AssertionError("unnecessary chart request"))
+    monkeypatch.setattr(coder, "call_llm", model)
+    state = dict(query="hybrid vehicle trends", evidence=[dict(id="S1", passage="2025 or 2026")])
+    assert not coder.coder_node(state)["code_used"]
+    state.update(has_draft=True, revision_count=1, verification_queries=["hybrid"],
+                 code_used=True, code_output="Sales 10% [S1]", chart_path="existing")
+    state["evidence"][0]["passage"] = "10% and 20%"
+    assert coder.coder_node(state)["chart_path"] == "existing"
+    state["evidence"][0]["id"] = "S2"
+    assert not coder.coder_node(state)["code_used"]

@@ -230,7 +230,10 @@ def researcher_node(state: AgentState) -> dict:
                     held.append({**source, "id": f"V{len(held)+1}"})
     evidence, metrics = select_evidence(candidates, query, angles, entities, limit)
     if previous:
-        evidence = _merge_previous(previous, evidence, query, angles, entities, limit, state.get("cited") or ())
+        pinned = set(state.get("cited") or ())
+        if state.get("chart_path"):
+            pinned.update(re.findall(r"\[(S\d+)\]", state.get("code_output") or ""))
+        evidence = _merge_previous(previous, evidence, query, angles, entities, limit, pinned)
     coverage = assess_coverage(angles, evidence, query)
 
     # One bounded targeted recovery round before the writer sees evidence.
