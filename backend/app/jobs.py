@@ -146,6 +146,8 @@ def describe(node, output):
                     "message": "Matched quoted definitions to sources. AI review skipped."}
         if output["review_status"] == "needs_review":
             message = f"Requested a revision (round {output['revision_count']}) — {output['critic_feedback']}"
+        elif output["review_status"] == "verification_incomplete":
+            message = "Some claims lack independent confirmation. Review the evidence."
         elif output["review_status"] == "insufficient_evidence":
             message = "Insufficient relevant evidence was retrieved."
         elif not output["approved"]:

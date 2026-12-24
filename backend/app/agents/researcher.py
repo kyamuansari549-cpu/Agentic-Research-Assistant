@@ -1,5 +1,6 @@
 """Retrieve, relevance-rank, and coverage-check evidence before writing."""
 
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -8,6 +9,7 @@ from contextvars import copy_context
 from app.agents.planner import validate_query
 from app.config import settings
 from app.state import AgentState
+from app.tools.corroboration import domains, reserve
 from app.tools.evidence import assess_coverage, canonical_url, score_record, select_evidence
 from app.tools.paper_search import filter_relevant_papers, search_papers
 from app.tools.web_search import web_search
@@ -118,6 +120,13 @@ def researcher_node(state: AgentState) -> dict:
     else:
         web_queries = queries[: 2 if mode == "quick" else 4]
 
+    verify = mode in {"deep", "academic"} and scope != "papers" and bool(
+        domains(query) or re.search(r"science|biology|chemistry|physics|environment|energy|medical|economic",
+                                    str(plan.get("domain", "")), re.IGNORECASE))
+    trusted = domains(query)
+    if verify and not revision:
+        web_queries.append(query[:250] + " scientific assessment " +
+                           " OR ".join("site:" + d for d in trusted[:3]))
     papers = [] if scope == "web" else state.get("papers")
     # Papers-only critic SEARCH must retrieve again; ordinary revision with
     # existing papers does not repeat the same paper query.
@@ -133,6 +142,12 @@ def researcher_node(state: AgentState) -> dict:
 
     records: list[dict] = []
     with ThreadPoolExecutor(max_workers=6) as pool:
+        independent = None
+        if verify and not revision:
+            independent = pool.submit(copy_context().run, _safe_search,
+                query[:220] + " mechanisms evidence uncertainty " +
+                (" OR ".join("site:" + d for d in trusted) or "site:edu OR site:gov"),
+                10, "verification")
         paper_futures = []
         if fetch_papers:
             paper_futures = [
@@ -163,6 +178,7 @@ def researcher_node(state: AgentState) -> dict:
                     )
             papers = fetched
 
+    held = reserve(independent.result(), query) if independent else state.get("verification_sources", [])
     paper_records = []
     for rank, paper in enumerate(papers or []):
         if isinstance(paper, dict):
@@ -217,6 +233,8 @@ def researcher_node(state: AgentState) -> dict:
     metrics["coverage"] = coverage["overall_coverage"]
     metrics["missing_angles"] = coverage["missing_angles"]
     return {
+        "verify_enabled": verify,
+        "verification_sources": held,
         "sources": [source["url"] for source in evidence],
         "evidence": evidence,
         "papers": papers or [],

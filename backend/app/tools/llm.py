@@ -239,7 +239,7 @@ def _call_cloudflare_once(system_prompt, user_prompt, temperature, max_tokens):
 
 
 def call_llm(
-    system_prompt: str, user_prompt: str, temperature: float = 0.3, *, task="default"
+    system_prompt: str, user_prompt: str, temperature: float = 0.3, *, task="default", exclude_provider=""
 ) -> str:
     if settings.nvidia_research and task in {
         "planner",
@@ -267,6 +267,8 @@ def call_llm(
         if helper and task in HELPER_TASKS:
             providers.remove("gemini")
             providers.insert(0, "gemini")
+    if exclude_provider:
+        providers = [p for p in providers if p != exclude_provider]
     if not providers:
         raise RuntimeError(
             "No LLM provider is configured. Configure Cloudflare credentials, GROQ_API_KEY or GOOGLE_API_KEY "

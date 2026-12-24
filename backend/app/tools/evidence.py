@@ -709,12 +709,22 @@ def check_draft(draft, evidence):
             problems.append(f"Claim {cid} has excessive citations. Split it or cite only direct support.")
         terms = content_terms(text)
         # Flag for review only. Similar statements can have different qualifications.
-        if len(terms) >= 7:
+        if len(terms) >= 7 or len(re.findall(r"\b(?:19|20)\d{2}\b", text)) >= 2:
             negative = bool(re.search(r"\b(no|not|never|without)\b", text, re.IGNORECASE))
             for other, words, values, negated in prior:
                 if negative != negated:
                     continue
-                if (values == numbers(text) and len(words & terms) / min(len(words), len(terms)) >= 0.9
+                years = {t for t in terms & words if re.fullmatch(r"(19|20)\d\d", t)}
+                shared = words & terms
+                if (len(shared) >= 6 and len(terms) >= 8 and values == numbers(text)
+                        and {"contribut", "caus", "reduc", "increas", "decreas"} & shared
+                        and len(shared) / min(len(words), len(terms)) >= 0.6):
+                    problems.append(f"Claim {cid} may repeat the causal explanation in {other}. Distinguish the mechanisms.")
+                    break
+                if len(years) >= 2 and len((words & terms) - years) >= 3:
+                    problems.append(f"Claim {cid} repeats dates from {other}. Consolidate projections or explain the difference.")
+                    break
+                if (len(terms) >= 7 and values == numbers(text) and len(words & terms) / min(len(words), len(terms)) >= 0.9
                         and len(words & terms) / len(words | terms) >= 0.65):
                     problems.append(f"Claim {cid} may repeat {other}. Merge or clarify the distinction.")
                     break

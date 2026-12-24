@@ -361,7 +361,7 @@ def write_results(results: dict, out_dir: str | Path) -> dict[str, Path]:
     return paths
 
 
-def run_live(cases, providers):
+def run_live(cases, providers, *, paired=False):
     from app.agents.critic import SYSTEM_PROMPT, _parse_critic
     from app.agents.writer import SYSTEM_PROMPT as writer_prompt
     from app.tools import llm
@@ -389,39 +389,46 @@ def run_live(cases, providers):
         evidence = case["evidence"]
         prompt = json.dumps({"question": case["question"], "evidence": evidence})
         draft_prompt = prompt + "\nDraft\n" + case["draft"]
-        for task, system, body in (
-            ("writer", writer_prompt, prompt),
-            ("critic", SYSTEM_PROMPT, draft_prompt),
-            ("repair", "Correct the draft using only evidence. Cite each claim with [S#].", draft_prompt),
-        ):
-            for name in providers:
-                usage = Usage()
-                token = current.set(usage)
-                row = dict(provider=name, model=models[name], task=task, question=case["question"],
-                           evidence_hash=evidence_hash(evidence))
-                try:
-                    if name == "nvidia":
-                        answer = llm._prototype_research(system, body, 0, task)
-                    else:
-                        call = {"groq": llm._call_groq_once, "gemini": llm._call_gemini_once,
-                                "cloudflare": llm._call_cloudflare_once}[name]
-                        answer = call(system, body, 0, max_tokens=4096 if task == "writer" else 2048)
-                    row["answer"] = answer
-                    if task == "critic":
-                        parsed = _parse_critic(answer)
-                        row["verdict"] = parsed and parsed["verdict"]
-                        if row["verdict"] == "APPROVE" and (parsed["issues"] or parsed["missing"]):
-                            row["verdict"] = "INVALID"
+        tasks = [("writer", writer_prompt, prompt, name, None) for name in providers]
+        if not paired:
+            tasks.extend((task, system, draft_prompt, name, None)
+                         for task, system in (("critic", SYSTEM_PROMPT),
+                             ("repair", "Correct the draft using only evidence. Cite each claim with [S#]."))
+                         for name in providers)
+        for task, system, body, name, author in tasks:
+            usage = Usage()
+            token = current.set(usage)
+            row = dict(provider=name, model=models[name], task=task, question=case["question"],
+                       evidence_hash=evidence_hash(evidence))
+            try:
+                if name == "nvidia":
+                    answer = llm._prototype_research(system, body, 0, task)
+                else:
+                    call = {"groq": llm._call_groq_once, "gemini": llm._call_gemini_once,
+                            "cloudflare": llm._call_cloudflare_once}[name]
+                    answer = call(system, body, 0, max_tokens=4096 if task == "writer" else 2048)
+                row["answer"] = answer
+                if paired and task == "writer":
+                    tasks.extend(("critic", SYSTEM_PROMPT, prompt + "\nDraft\n" + answer, reviewer, name)
+                                 for reviewer in providers)
+                if task == "critic":
+                    parsed = _parse_critic(answer)
+                    row["verdict"] = parsed and parsed["verdict"]
+                    if row["verdict"] == "APPROVE" and (parsed["issues"] or parsed["missing"]):
+                        row["verdict"] = "INVALID"
+                    if not paired:
                         row["correct"] = row["verdict"] == case["expected_verdict"]
-                    else:
-                        row["citation_issues"] = check_draft(answer, evidence)[1]
-                except Exception as exc:
-                    row["error"] = type(exc).__name__
-                finally:
-                    current.reset(token)
-                row["seconds"] = usage.summary()["seconds"]
-                row["tokens"] = usage.summary()["tokens"] if "answer" in row else None
-                rows.append(row)
+                else:
+                    row["citation_issues"] = check_draft(answer, evidence)[1]
+            except Exception as exc:
+                row["error"] = type(exc).__name__
+            finally:
+                current.reset(token)
+            if paired:
+                row["writer"] = author or name
+            row["seconds"] = usage.summary()["seconds"]
+            row["tokens"] = usage.summary()["tokens"] if "answer" in row else None
+            rows.append(row)
     return rows
 
 
@@ -432,17 +439,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--out-dir", default="evaluation/results")
     parser.add_argument("--topics", default=str(TOPICS_PATH))
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--paired", action="store_true", help="Live only. Each provider reviews every generated draft with identical evidence.")
     parser.add_argument("--cases", help="Public fixed-evidence JSON for live runs")
     parser.add_argument("--providers", default="groq,nvidia", help="Comma-separated providers: groq,nvidia,gemini,cloudflare")
     args = parser.parse_args(argv)
 
+    if args.paired and not args.live:
+        parser.error("--paired requires --live")
     if args.live:
         if os.environ.get("ARA_BENCHMARK_LIVE") != "1":
             parser.error("--live also requires ARA_BENCHMARK_LIVE=1; no live calls were made")
         if args.mock or not args.cases or (args.limit is not None and args.limit < 1):
             parser.error("Use --live with --cases and a positive limit")
         cases = json.loads(Path(args.cases).read_text(encoding="utf8"))
-        rows = run_live(cases[:args.limit], args.providers.split(","))
+        rows = run_live(cases[:args.limit], args.providers.split(","), paired=args.paired)
         directory = Path(args.out_dir)
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "live.json").write_text(json.dumps(rows, indent=2), encoding="utf8")

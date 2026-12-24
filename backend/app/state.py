@@ -27,6 +27,9 @@ class AgentState(TypedDict, total=False):
     retrieval_metrics: dict
     coverage: dict
     search_rounds: int
+    verify_enabled: bool
+    verification_sources: list[dict]
+    author_provider: str
     missing_angles: list[str]
 
     # coder output
