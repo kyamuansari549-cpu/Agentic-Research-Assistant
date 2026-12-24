@@ -280,6 +280,8 @@ def call_llm(
     deadline = time.monotonic() + _RETRY_WINDOW
     last_exc = None
     for attempt in range(len(_RETRY_DELAYS) + 1):
+        if not providers:
+            break
         if tracker:
             tracker.before_call()
         now = time.monotonic()
@@ -296,6 +298,12 @@ def call_llm(
             providers, key=lambda name: max(now, available.get(cooldown_key(name), 0))
         )
         wait = max(0, available.get(cooldown_key(provider), 0) - now)
+        # Reviews can fail closed. Try each ready provider once without
+        # blocking a completed draft on cooldowns or repeated truncation.
+        if task in {"verify", "critic"}:
+            if wait:
+                break
+            providers.remove(provider)
         if now + wait >= deadline:
             break
         if tracker and (attempt or wait):

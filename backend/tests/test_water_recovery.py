@@ -145,3 +145,23 @@ def test_multiple_unchanged_forecasts(monkeypatch, separate):
         assert result == "\n".join(lines[:2]) and not reason
         assert audit["omitted_projections"] == [3, 5, 6]
         assert not audit["pending"]
+
+
+def test_revision_rechecks_paraphrase_against_body(monkeypatch):
+    body = "The treaty was successful in reducing production and consumption of pollutants, leading to a decline in atmospheric concentrations [S1]."
+    repeated = body.replace("concentrations", "abundances")
+    draft = body + "\n## Conclusion\n" + repeated + "\nMonitoring remains essential [S1]."
+    evidence = [dict(id="S1", title="Study", passage=body)]
+    flags = check_draft(draft, evidence)[1]
+    assert any("repeat" in f for f in flags)
+    model = Mock(side_effect=[
+        json.dumps(dict(edits=[dict(line=3, text=repeated.replace("successful", "effective"))])),
+        json.dumps(dict(edits=[dict(line=3, action="delete")]))
+    ])
+    monkeypatch.setattr(writer, "call_llm", model)
+    audit = {}
+    result, reason = writer.repair(
+        dict(query="Pollution", draft_report=draft, citation_issues=flags), evidence, audit
+    )
+    assert not reason and audit["attempts"] == 2 and audit["deleted"] == [3]
+    assert result == draft.replace(repeated + "\n", "")

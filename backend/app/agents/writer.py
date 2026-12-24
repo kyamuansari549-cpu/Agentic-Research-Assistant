@@ -142,6 +142,8 @@ is absent. Never append a paraphrase of an existing claim. Preserve qualificatio
 Use original line numbers, including during a retry. For a percentage change use a passage explicitly naming the baseline year,
 target year, quantity and scenario. Do not infer dates from unrelated forecasts.
 If no such evidence exists, omit that percentage or explicitly delete the line.
+When a conclusion repeats a body claim, keep only the distinct supported
+implication or delete the redundant line. Do not just rephrase it.
 Do not delete the entire report."""
     pending = set(allowed)
     new_lines = list(lines)
@@ -211,6 +213,23 @@ Do not delete the entire report."""
                 appends.append(value)
             pending.discard(n)
             errors.pop(n, None)
+        # A paraphrase may pass standalone validation yet still repeat the
+        # same body claim. Check after the batch so paired edits are visible.
+        changed = (batch - pending) - {0}
+        if changed:
+            candidate = "\n".join(new_lines + appends)
+            locations = {c["claim_id"]: c["line"] for c in extract_claims(candidate)}
+            for issue in check_draft(candidate, evidence)[1]:
+                if "repeat" not in issue and "Duplicate claim" not in issue:
+                    continue
+                ids = re.findall(r"\bC\d+\b", issue)
+                n = next((locations[c] for c in ids if locations.get(c) in changed), None)
+                if n is None or n in pending:
+                    continue
+                new_lines[n-1] = lines[n-1]
+                pending.add(n)
+                errors[n] = "Still repeats another claim. Keep only new evidence or delete this line."
+                audit["rejected"].append(f"Line {n}: {errors[n]}")
         if not pending:
             break
         for n in pending:

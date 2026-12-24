@@ -155,3 +155,16 @@ def test_nvidia_local_guard():
         Settings(nvidia_research=True, backend_url="https://example.org")
     with pytest.raises(ValueError, match="requires NVIDIA_API_KEY"):
         Settings(nvidia_research=True, nvidia_api_key="", backend_url="http://localhost:8000")
+
+
+@pytest.mark.parametrize("task", ["verify", "critic"])
+def test_review_exhausts_ready_providers_without_sleep(monkeypatch, clock, task):
+    monkeypatch.setattr(llm, "_cloudflare_ready", lambda: True)
+    groq = Mock(side_effect=llm._TransientLLMError("groq", "truncated response", category="truncated"))
+    gemini = Mock(side_effect=llm._TransientLLMError("gemini", 503))
+    monkeypatch.setattr(llm, "_call_groq_once", groq)
+    monkeypatch.setattr(llm, "_call_gemini_once", gemini)
+    with pytest.raises(RuntimeError, match="retry budget"):
+        llm.call_llm("review", "draft", task=task, exclude_provider="cloudflare")
+    assert groq.call_count == gemini.call_count == 1
+    assert clock[0] == [0.0]
