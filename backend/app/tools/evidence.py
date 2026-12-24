@@ -5,6 +5,7 @@ destination URL. Retrieval candidates must pass a deterministic relevance
 gate before they can be shown to the writer as evidence.
 """
 
+import html
 import ipaddress
 import re
 import unicodedata
@@ -148,8 +149,8 @@ def eligible_for_research(record):
     social = ("linkedin.com", "facebook.com", "instagram.com", "tiktok.com",
               "twitter.com", "x.com", "reddit.com", "medium.com", "blogspot.com")
     return not (any(host == s or host.endswith("." + s) for s in social)
-                or re.search(r"/(?:opinion|op-eds?|blogs?)/", urlsplit(url).path, re.IGNORECASE)
-                or re.match(r"^(?:opinion|op-ed|sponsored)\s*[:|]", title, re.IGNORECASE))
+                or re.search(r"/(?:opinion|op-eds?|blogs?|sponsored|advertorial|press-releases-paid)(?:/|$)", urlsplit(url).path, re.IGNORECASE)
+                or re.match(r"^(?:opinion|op-ed|sponsored|advertorial|paid content)\s*[:|]", title, re.IGNORECASE))
 
 
 def _authority(domain: str, record: dict) -> float:
@@ -164,13 +165,26 @@ def _authority(domain: str, record: dict) -> float:
     return 0.55 if domain.endswith(".org") else 0.35
 
 
+def clean_passage(value):
+    """Strip search-result markup while preserving inequalities and formulas."""
+    text = html.unescape(str(value or ""))
+    text = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1>", " ", text)
+    text = re.sub(r"(?i)<sup>\s*(\d+(?:\s*,\s*\d+)+)\s*</sup>", r" [\1]", text)
+    text = re.sub(r"(?i)<sup>([-+0-9]+)</sup>", lambda m: m[1].translate(
+        str.maketrans("0123456789+-", "\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079\u207a\u207b")), text)
+    text = re.sub(r"(?i)</?(?:sub|sup|b|strong|i|em|u|mark|span|a)\b[^>]*>", "", text)
+    text = re.sub(r"</?[A-Za-z][\w:-]*(?:\s[^<>]*)?/?>", " ", text)
+    text = re.sub(r"(?<!\S)#{1,6}(?=\s)", " ", text)
+    return " ".join(text.split())
+
+
 def _record_text(record: dict) -> tuple[str, str, str]:
     title = str(record.get("title") or "").strip()
     passage = str(
         record.get("abstract") or record.get("body") or record.get("passage") or ""
     ).strip()
     url = str(record.get("url") or record.get("href") or "").strip()
-    return title, passage, url
+    return clean_passage(title), clean_passage(passage), url
 
 
 def score_record(record: dict, query: str, angles=(), entities=()) -> dict:
@@ -302,6 +316,15 @@ def select_evidence(records, query=None, angles=(), entities=(), limit=24):
     }
     seen_urls, seen_titles, seen_ids = set(), set(), set()
     accepted_texts: list[str] = []
+    if query:
+        # Prefer the original institution or publication over a syndicated copy.
+        def priority(r):
+            if not isinstance(r, dict):
+                return 0
+            url = r.get("url") or r.get("href") or ""
+            return _authority(_domain(url), r) if public_link(url) else 0
+
+        records = sorted(records or [], key=priority, reverse=True)
     for record in records or []:
         if not isinstance(record, dict):
             metrics["rejected"] += 1
@@ -379,7 +402,10 @@ def select_evidence(records, query=None, angles=(), entities=(), limit=24):
         )
 
     if query:
-        candidates.sort(key=lambda source: source["relevance_score"], reverse=True)
+        candidates.sort(key=lambda source: (
+            source["relevance_score"] + 0.1 * source["authority_score"]
+            + 0.05 * bool(source["doi"] and source["source_type"] == "paper")
+        ), reverse=True)
         selected, domain_counts = [], {}
         for candidate in candidates:
             domain = candidate["domain"]

@@ -1,7 +1,10 @@
 """Claim/coverage-aware critic. Exhausting a budget never approves a draft."""
 
+import hashlib
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 
 from app.config import settings
 from app.tools.corroboration import crosscheck, recovery_queries
@@ -121,7 +124,9 @@ def critic_node(state):
             "edit_lines": [],
         }
 
-    checks = crosscheck(state)
+    checks = []
+    review_key = ""
+    result = ""
     verdict = None
     edit_lines = set()
     actions = []
@@ -138,28 +143,35 @@ def critic_node(state):
     else:
         cited = set(state.get("cited", []))
         cited_passages = [source for source in evidence if source["id"] in cited]
-        uncited = [source for source in evidence if source["id"] not in cited]
         # The evidence registry already bounds passage length. Avoid cutting
         # supporting sentences out of a cited passage during review.
+        uncited = [source for source in evidence if source["id"] not in cited]
         passages = cited_passages + uncited[:3] if cited_passages else evidence[:8]
         claims = extract_claims(state["draft_report"])
         locations = {c["claim_id"]: c["line"] for c in claims}
         source_ids = {item["id"] for item in evidence}
-        try:
-            result = call_llm(
-                SYSTEM_PROMPT,
-                f"Question\n{state['query']}\nResearch angles\n"
-                f"{json.dumps(state.get('research_angles') or [])}\n"
-                f"Coverage\n{json.dumps(coverage)[:3000]}\n"
-                f"Claim IDs to draft lines\n{json.dumps(locations)}\n"
-                f"Draft\n{numbered(state['draft_report'])}\n"
-                f"Passages\n{source_block(passages)}",
-                temperature=0.0,
-                task="critic",
-            )
-        except Exception:
-            result = ""
-            issues.append("The reviewer service was unavailable; draft is unapproved.")
+        prompt = (
+            f"Question\n{state['query']}\nResearch angles\n"
+            f"{json.dumps(state.get('research_angles') or [])}\n"
+            f"Coverage\n{json.dumps(coverage)[:3000]}\n"
+            f"Claim IDs to draft lines\n{json.dumps(locations)}\n"
+            f"Draft\n{numbered(state['draft_report'])}\n"
+            f"Passages\n{source_block(passages)}"
+        )
+        # Only reuse a clean review of the identical draft and cited passages.
+        # Fresh independent evidence must still be checked.
+        review_key = hashlib.sha256(prompt.encode()).hexdigest()
+        cached = state.get("approved_review") or {}
+        reuse = state.get("verification_queries") and cached.get("key") == review_key
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(copy_context().run, crosscheck, state)
+            try:
+                result = (cached["response"] if reuse else
+                          call_llm(SYSTEM_PROMPT, prompt, temperature=0.0, task="critic"))
+            except Exception:
+                result = ""
+                issues.append("The reviewer service was unavailable; draft is unapproved.")
+            checks = future.result()
         parsed = _parse_critic(result)
         if not parsed:
             issues.append("The reviewer did not return a clear verdict.")
@@ -247,6 +259,7 @@ def critic_node(state):
     else:
         status = "needs_review"
     return {
+        "approved_review": {"key": review_key, "response": result} if verdict == "APPROVE" else {},
         "verification_queries": targeted,
         "edit_lines": sorted(edit_lines),
         "review_actions": actions,

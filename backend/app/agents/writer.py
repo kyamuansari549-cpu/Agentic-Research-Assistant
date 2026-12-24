@@ -312,6 +312,18 @@ def writer_node(state):
             "brief": "Provide a short executive summary with up to five key findings.",
             "report": "Choose headings based on the question. Integrate evidence into findings. Explain scope, mechanisms, implications and specific limitations where supported.",
         }[options.get("format", "report")]
+        if (options.get("format", "report") == "report" and mode != "quick"
+                and not state.get("simple_definition")):
+            guidance += (
+                " Begin with a direct answer in a short introduction. Organize analysis by "
+                "distinct findings. Explain specific limitations of the evidence and end with "
+                "a concise synthesis. Never repeat the opening or body claims in the conclusion. "
+                "Before drafting, select a supporting passage for each finding. Prefer original "
+                "papers and institutional assessments over summaries. Include statistics only "
+                "when one passage supplies every figure and unit. For percentage changes require "
+                "explicit baseline and target years. Otherwise omit the comparison. Never use "
+                "a past target year as a future forecast."
+            )
         if mode == "academic":
             guidance += (
                 " Target roughly 1200-2500 words when evidence permits. Discuss study "
@@ -334,7 +346,9 @@ def writer_node(state):
         passages = (
             source_block(evidence)
             if mode == "academic"
-            else writer_block(evidence, state["query"], angles)
+            else writer_block(sorted(evidence, key=lambda e: (
+                e.get("authority_score", 0) >= 0.75, e.get("relevance_score", 0)
+            ), reverse=True), state["query"], angles)
         )
         coverage = state.get("coverage") or {}
         draft = call_llm(

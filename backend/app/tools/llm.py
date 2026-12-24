@@ -61,16 +61,19 @@ class _TransientLLMError(Exception):
 HELPER_TASKS = {"planner", "papers", "chart", "repair"}
 TASK_OUTPUT_CAPS = {
     "planner": 1200, "papers": 300, "chart": 1200, "repair": 1800,
-    "writer": 6000, "critic": 1800, "follow_up": 1800, "default": 3000,
+    "verify": 4096, "writer": 6000, "critic": 1800, "follow_up": 1800, "default": 3000,
 }
 
 
-def _call_groq_once(system_prompt: str, user_prompt: str, temperature: float, max_tokens=3000) -> str:
+def _call_groq_once(system_prompt: str, user_prompt: str, temperature: float, max_tokens=3000, *, verify=False) -> str:
     """Single Groq attempt. 429/5xx -> _TransientLLMError (eligible for
     Gemini failover); anything else (bad key, bad request) raises as-is."""
     try:
         response = _groq_client.chat.completions.create(
             model=settings.groq_model,
+            **({"extra_body": {"reasoning_effort": "low"}}
+               if settings.groq_model.startswith("openai/gpt-oss-")
+               and verify else {}),
             temperature=temperature,
             max_tokens=max_tokens,
             tool_choice="none",  # force plain text (no tool-calling)
@@ -315,7 +318,10 @@ def call_llm(
         try:
             cap = TASK_OUTPUT_CAPS.get(task, 3000)
             if provider == "groq":
-                answer = _call_groq_once(system_prompt, user_prompt, temperature, cap)
+                answer = _call_groq_once(
+                    system_prompt, user_prompt, temperature, cap,
+                    **({"verify": True} if task == "verify" else {}),
+                )
             elif provider == "gemini":
                 answer = _call_gemini_once(
                     system_prompt, user_prompt, temperature, gemini_model, cap

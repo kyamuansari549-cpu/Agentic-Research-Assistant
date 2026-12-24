@@ -38,8 +38,13 @@ def _throttled_search(query: str, max_results: int = 5):
     return web_search(query, max_results=max_results)
 
 
-def _fetch_and_filter_papers(query: str) -> list:
+def _fetch_and_filter_papers(query: str, *, recovery=False) -> list:
     papers = search_papers(query, max_results=12)
+    if recovery:
+        # Rank the targeted second search locally rather than spending a
+        # helper call on another paper shortlist.
+        return sorted(papers or [], key=lambda paper: score_record(paper, query)["score"],
+                      reverse=True)[:8]
     if settings.enable_paper_relevance_filter:
         papers = filter_relevant_papers(query, papers, max_keep=8)
     return papers[:8]
@@ -142,8 +147,8 @@ def researcher_node(state: AgentState) -> dict:
     fetch_papers = scope != "web" and (
         papers is None or bool(recovery) or (revision and scope == "papers")
     )
-    paper_queries = queries[:1] if revision else [query]
-    if mode == "academic" and angles:
+    paper_queries = [queries[0].split(" site:", 1)[0]] if revision else [query]
+    if mode == "academic" and angles and not recovery:
         for angle in angles:
             if angle.casefold() != query.casefold() and validate_query(angle, query, entities):
                 paper_queries.append(angle)
@@ -160,7 +165,7 @@ def researcher_node(state: AgentState) -> dict:
         paper_futures = []
         if fetch_papers:
             paper_futures = [
-                pool.submit(copy_context().run, _fetch_and_filter_papers, paper_query)
+                pool.submit(copy_context().run, _fetch_and_filter_papers, paper_query, recovery=bool(recovery))
                 for paper_query in paper_queries
             ]
         web_futures = [
@@ -201,8 +206,18 @@ def researcher_node(state: AgentState) -> dict:
                 }
             )
     candidates = paper_records + records
-    if verify:
+    if mode in {"deep", "academic"}:
         candidates = [r for r in candidates if eligible_for_research(r)]
+    if verify:
+        # Keep additional paper abstracts for independent checks even if the
+        # writing pool is full. The verifier excludes the cited publisher.
+        held = list(held)
+        seen_urls = {canonical_url(r["url"]) for r in held}
+        for source in reserve(paper_records, query)[:4]:
+            url = canonical_url(source["url"])
+            if url not in seen_urls:
+                seen_urls.add(url)
+                held.append({**source, "id": f"V{len(held)+1}"})
     if recovery:
         held = list(held)
         urls = {canonical_url(s["url"]) for s in held}
@@ -237,7 +252,7 @@ def researcher_node(state: AgentState) -> dict:
             if recovery_query in web_queries:
                 recovery_query += " primary study official assessment"
             recovery_records.extend(_safe_search(recovery_query, 6, f"recovery-{index + 1}"))
-        if verify:
+        if mode in {"deep", "academic"}:
             recovery_records = [r for r in recovery_records if eligible_for_research(r)]
         if recovery_records:
             recovered, recovery_metrics = select_evidence(

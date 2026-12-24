@@ -72,7 +72,10 @@ def recovery_queries(state, checks):
     claims = {c["claim_id"]: c for c in extract_claims(state["draft_report"])}
     queries = []
     for row in checks:
-        if row["verdict"] == "supported":
+        if row["verdict"] == "supported" or row.get("reason") in {
+            "Verifier unavailable.", "Invalid verifier response.", "Author provider unknown.",
+            "Missing or duplicate verifier result.",
+        }:
             continue
         claim = claims[row["claim_id"]]
         text = CITATION.sub("", claim["text"])
@@ -81,14 +84,14 @@ def recovery_queries(state, checks):
             dict.fromkeys(w for w in words if content_terms(w) or any(c.isdigit() for c in w))
         )
         figures = [w for w in keys if any(c.isdigit() for c in w)]
-        labels = [w for w in keys if w not in figures][:12]
+        labels = [w for w in keys if w not in figures][:7]
         anchor = " ".join(re.findall(r"\w+", state["query"])[:6])
         query = " ".join(
             [
                 anchor,
                 *labels,
                 *figures,
-                "original study baseline scenario" if figures else "official evidence",
+                "primary study" if figures else "official evidence",
             ]
         )
         sites = domains(text) or domains(state["query"])
@@ -127,9 +130,10 @@ def outline(evidence, angles):
 def crosscheck(state):
     if not state.get("verify_enabled"):
         return []
+    draft_claims = extract_claims(state["draft_report"])
     claims = [
         c
-        for c in extract_claims(state["draft_report"])
+        for c in draft_claims
         if not c.get("is_heading") and RISK.search(CITATION.sub("", c["text"]))
     ]
     if not claims:
@@ -138,7 +142,7 @@ def crosscheck(state):
     # corroborate itself through another URL from the same publisher.
     available = list(state.get("verification_sources") or [])
     seen = {canonical_url(s["url"]) for s in available}
-    cited_ids = {i for c in extract_claims(state["draft_report"]) for i in c["source_ids"]}
+    cited_ids = {i for c in draft_claims for i in c["source_ids"]}
     for item in state["evidence"]:
         if (item["id"] in cited_ids or not item.get("url") or not item.get("passage")
                 or (item.get("authority_score") or 0) < 0.75 or not eligible_for_research(item)):
@@ -150,15 +154,18 @@ def crosscheck(state):
     # Bound the context by choosing passages for each claim before combining them.
     refs = {}
     ranked = []
+    terms_by_id = {s["id"]: content_terms(s["passage"]) for s in available}
+    values_by_id = {s["id"]: numbers(s["passage"]) for s in available}
     for c in claims:
         text = CITATION.sub("", c["text"])
         terms, values = content_terms(text), numbers(text)
         excluded = {publisher(s) for s in state["evidence"] if s["id"] in c["source_ids"]}
-        candidates = [s for s in available if publisher(s) not in excluded]
+        candidates = [s for s in available if publisher(s) not in excluded
+                      and len(terms_by_id[s["id"]] & terms) >= 2]
 
         def relevance(s, terms=terms, values=values):
-            matched = numbers(s["passage"]) & values
-            overlap = len(content_terms(s["passage"]) & terms)
+            matched = values_by_id[s["id"]] & values
+            overlap = len(terms_by_id[s["id"]] & terms)
             return (overlap >= 2 and matched == values, overlap + 3 * len(matched))
 
         ranked.append(sorted(candidates, key=relevance, reverse=True)[:3])
@@ -181,12 +188,14 @@ def crosscheck(state):
                 "Require every statistic to match the unit, baseline, target year, population, location and assumptions. "
                 "Reject absolute language for conditional projections. Return a JSON list, one "
                 "object per claim with claim_id, verdict (supported, contradicted, unclear), "
-                "source (V ID), quote (exact passage excerpt) and reason.",
+                "source (V ID) and quote (shortest exact contiguous excerpt supporting the "
+                "full claim, at least 20 characters). For unclear claims return only claim_id "
+                "and verdict. Give a short reason only for contradictions. No commentary.",
                 json.dumps(
                     {
                         "claims": [
                             {
-                                **c,
+                                "claim_id": c["claim_id"], "text": CITATION.sub("", c["text"]),
                                 "excluded": [
                                     k
                                     for k, v in refs.items()
@@ -200,7 +209,7 @@ def crosscheck(state):
                             for c in claims
                         ],
                         "passages": {k: v["passage"] for k, v in refs.items()},
-                    }
+                    }, ensure_ascii=False, separators=(",", ":")
                 ),
                 temperature=0,
                 task="verify",

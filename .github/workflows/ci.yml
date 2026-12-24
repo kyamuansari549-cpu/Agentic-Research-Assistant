@@ -54,3 +54,9 @@ jobs:
           RUN_BROWSER: '1'
       - run: python -m evaluation.run
         working-directory: backend
+      - run: python -m evaluation.benchmark --mock --out-dir evaluation/results
+        working-directory: backend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-research-benchmark
+          path: backend/evaluation/results/
