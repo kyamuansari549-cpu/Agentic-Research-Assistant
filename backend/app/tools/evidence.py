@@ -233,6 +233,16 @@ def score_record(record: dict, query: str, angles=(), entities=()) -> dict:
     }
 
 
+def _matches_focus(query, text):
+    # Distinguish upper-atmosphere depletion from surface air quality.
+    if re.search(r"\b(ozone[- ]layer|stratospheric ozone|ozone depletion|ozone hole)\b", query, re.IGNORECASE):
+        return bool(re.search(
+            r"\b(ozone[- ]layer|stratospher\w*|ozone[- ]deplet\w*|ozone hole|depletion of ozone)\b",
+            text, re.IGNORECASE,
+        ))
+    return True
+
+
 def _is_relevant(scored: dict, query: str, entities=()) -> bool:
     terms = content_terms(query)
     if not terms:
@@ -315,7 +325,8 @@ def select_evidence(records, query=None, angles=(), entities=(), limit=24):
                 "dictionary_like": False,
             }
         )
-        if query and not _is_relevant(scored, query, entities):
+        if query and (not _is_relevant(scored, query, entities)
+                      or not _matches_focus(query, f"{title} {passage}")):
             metrics["rejected"] += 1
             metrics["rejected_irrelevant"] += 1
             continue
@@ -394,8 +405,10 @@ def assess_coverage(angles, evidence, query=""):
             source_terms = content_terms(
                 f"{source.get('title', '')} {source.get('passage', '')}"
             )
+            if not _matches_focus(query or angle, f"{source.get('title', '')} {source.get('passage', '')}"):
+                continue
             overlap = len(terms & source_terms)
-            if terms and (overlap >= min(2, len(terms)) or overlap / len(terms) >= 0.5):
+            if terms and overlap * 2 >= len(terms):
                 supporting.append(source["id"])
         coverage = (
             "sufficient" if len(supporting) >= 2 else "partial" if supporting else "missing"

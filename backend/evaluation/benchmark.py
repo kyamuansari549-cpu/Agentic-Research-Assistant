@@ -2,13 +2,11 @@
 
 Default execution is deterministic and mocked: it validates the benchmark
 plumbing and deterministic quality checks without consuming provider credits.
-Live execution is refused unless both ``--live`` and
-``ARA_BENCHMARK_LIVE=1`` are present; even then this harness currently reports
-the live adapters as unavailable rather than silently spending quota.
-
-Writer, critic, and revision comparisons receive byte-identical evidence
-fixtures for a topic. The SHA-256 evidence hash is recorded on every row so a
-reviewer can verify that fairness invariant.
+Live comparisons require --live, ARA_BENCHMARK_LIVE=1 and --cases pointing
+to a JSON array of public cases. Each case contains question, evidence
+(list of id/title/url/passage objects), draft and expected_verdict.
+Each provider gets the same writing task and the same independent critique
+and repair inputs. Raw drafts require human review for factual accuracy.
 """
 
 from __future__ import annotations
@@ -363,6 +361,67 @@ def write_results(results: dict, out_dir: str | Path) -> dict[str, Path]:
     return paths
 
 
+def run_live(cases, providers):
+    from app.agents.critic import SYSTEM_PROMPT, _parse_critic
+    from app.tools import llm
+    from app.usage import Usage, current
+
+    if os.getenv("ARA_BENCHMARK_LIVE") != "1":
+        raise ValueError("Live benchmark disabled")
+    cfg = llm.settings
+    models = {
+        "groq": cfg.groq_model if llm._groq_client else None,
+        "gemini": cfg.gemini_model if cfg.google_api_key else None,
+        "cloudflare": cfg.cloudflare_model if llm._cloudflare_ready() else None,
+        "nvidia": llm.nvidia.MODEL if cfg.nvidia_research else None,
+    }
+    if not providers or any(not models.get(name) for name in providers):
+        raise ValueError("Unknown or unconfigured provider. NVIDIA requires local prototype mode.")
+    for case in cases:
+        if (not case.get("question") or not case.get("draft") or not case.get("evidence")
+                or case.get("expected_verdict") not in {"APPROVE", "REVISE", "SEARCH", "INSUFFICIENT_EVIDENCE"}
+                or any(not all(item.get(k) for k in ("id", "title", "url", "passage"))
+                       for item in case["evidence"])):
+            raise ValueError("Invalid benchmark case")
+    rows = []
+    for case in cases:
+        evidence = case["evidence"]
+        prompt = json.dumps({"question": case["question"], "evidence": evidence})
+        draft_prompt = prompt + "\nDraft\n" + case["draft"]
+        for task, system, body in (
+            ("writer", "Answer only from evidence. Cite each claim with [S#].", prompt),
+            ("critic", SYSTEM_PROMPT, draft_prompt),
+            ("repair", "Correct the draft using only evidence. Cite each claim with [S#].", draft_prompt),
+        ):
+            for name in providers:
+                usage = Usage()
+                token = current.set(usage)
+                row = dict(provider=name, model=models[name], task=task, question=case["question"],
+                           evidence_hash=evidence_hash(evidence))
+                try:
+                    if name == "nvidia":
+                        answer = llm._prototype_research(system, body, 0, task)
+                    else:
+                        call = {"groq": llm._call_groq_once, "gemini": llm._call_gemini_once,
+                                "cloudflare": llm._call_cloudflare_once}[name]
+                        answer = call(system, body, 0, max_tokens=4096 if task == "writer" else 2048)
+                    row["answer"] = answer
+                    if task == "critic":
+                        parsed = _parse_critic(answer)
+                        row["verdict"] = parsed and parsed["verdict"]
+                        row["correct"] = row["verdict"] == case["expected_verdict"]
+                    else:
+                        row["citation_issues"] = check_draft(answer, evidence)[1]
+                except Exception as exc:
+                    row["error"] = type(exc).__name__
+                finally:
+                    current.reset(token)
+                row["seconds"] = usage.summary()["seconds"]
+                row["tokens"] = usage.summary()["tokens"] if "answer" in row else None
+                rows.append(row)
+    return rows
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mock", action="store_true", help="Run deterministic mock benchmark (default).")
@@ -370,15 +429,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--out-dir", default="evaluation/results")
     parser.add_argument("--topics", default=str(TOPICS_PATH))
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--cases", help="Public fixed-evidence JSON for live runs")
+    parser.add_argument("--providers", default="groq,nvidia")
     args = parser.parse_args(argv)
 
     if args.live:
         if os.environ.get("ARA_BENCHMARK_LIVE") != "1":
             parser.error("--live also requires ARA_BENCHMARK_LIVE=1; no live calls were made")
-        parser.error(
-            "live benchmark adapters are unavailable/unverified in this harness; "
-            "no live calls were made"
-        )
+        if args.mock or not args.cases or (args.limit is not None and args.limit < 1):
+            parser.error("Use --live with --cases and a positive limit")
+        cases = json.loads(Path(args.cases).read_text(encoding="utf8"))
+        rows = run_live(cases[:args.limit], args.providers.split(","))
+        directory = Path(args.out_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "live.json").write_text(json.dumps(rows, indent=2), encoding="utf8")
+        return int(any("error" in row for row in rows))
 
     topics = load_topics(args.topics)
     if args.limit is not None:

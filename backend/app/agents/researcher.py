@@ -59,38 +59,27 @@ def _safe_search(query: str, max_results: int, angle_id: str) -> list[dict]:
 
 def _merge_previous(previous, new_evidence, query, angles, entities, limit, cited_ids=()):
     """Keep cited/relevant old IDs stable; retire irrelevant uncited evidence."""
-    retained = []
-    for source in previous or []:
-        scored = score_record(
-            {
-                "title": source.get("title", ""),
-                "body": source.get("passage", ""),
-                "url": source.get("url", ""),
-            },
-            query,
-            angles,
-            entities,
-        )
-        if source.get("id") in set(cited_ids) or (
-            scored["score"] >= 0.08 and not scored["dictionary_like"]
-        ):
-            retained.append(source)
-    seen = {canonical_url(source["url"]) for source in retained}
-    merged = list(retained)
-    next_id = max(
-        [int(source["id"][1:]) for source in retained if source.get("id", "S0")[1:].isdigit()]
-        or [0]
-    )
-    for source in new_evidence:
+    pinned = set(cited_ids)
+    merged = [item for item in previous if item["id"] in pinned]
+    seen = {canonical_url(item["url"]) for item in merged}
+    old_ids = {canonical_url(item["url"]): item["id"] for item in previous}
+    next_id = max((int(key[1:]) for key in old_ids.values()), default=0)
+    ranked = []
+    for item in [*previous, *new_evidence]:
+        scored = score_record(item, query, angles, entities)
+        if scored["score"] >= 0.08 and not scored["dictionary_like"]:
+            ranked.append((scored["score"], item))
+    for score, source in sorted(ranked, key=lambda pair: -pair[0]):
         if len(merged) >= limit:
             break
-        if canonical_url(source["url"]) in seen:
+        url = canonical_url(source["url"])
+        if url in seen:
             continue
-        next_id += 1
-        merged.append({**source, "id": f"S{next_id}"})
-        seen.add(canonical_url(source["url"]))
-        if len(merged) >= limit:
-            break
+        seen.add(url)
+        if url not in old_ids:
+            next_id += 1
+            old_ids[url] = f"S{next_id}"
+        merged.append({**source, "id": old_ids[url], "relevance_score": score})
     return merged
 
 

@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     google_api_key: str = ""  # optional -- enables Gemini fallback when Groq rate-limits
     gemini_model: str = "gemini-3.6-flash"  # override with GEMINI_MODEL if Google retires it again
     gemini_helper_model: str = "gemini-3.5-flash-lite"
-    cloudflare_account_id: str = ""  # optional -- Workers AI third fallback
+    cloudflare_account_id: str = ""  # optional -- Workers AI primary provider
     cloudflare_api_token: str = ""
     cloudflare_model: str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
     llm_fallback_enabled: bool = True  # set false to keep legacy Groq-only long backoff

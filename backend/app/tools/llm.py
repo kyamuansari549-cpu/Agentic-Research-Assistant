@@ -1,4 +1,4 @@
-"""Groq with optional Gemini fallback and per-report provider cooldowns."""
+"""Cloudflare, Groq and Gemini and per-report provider cooldowns."""
 
 import math
 import time
@@ -225,11 +225,16 @@ def _call_cloudflare_once(system_prompt, user_prompt, temperature, max_tokens):
             "cloudflare", resp.status_code, _retry_after(resp.headers)
         )
     try:
-        answer = resp.json()["choices"][0]["message"]["content"].strip()
+        data = resp.json()
+        answer = data["choices"][0]["message"]["content"].strip()
     except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
         raise _TransientLLMError("cloudflare", "invalid response") from exc
     if not answer:
         raise _TransientLLMError("cloudflare", "empty response")
+    tracker = current.get()
+    if tracker:
+        usage = data.get("usage") or {}
+        tracker.record("cloudflare", usage.get("prompt_tokens"), usage.get("completion_tokens"))
     return answer
 
 
@@ -264,7 +269,7 @@ def call_llm(
             providers.insert(0, "gemini")
     if not providers:
         raise RuntimeError(
-            "No LLM provider is configured. Set GROQ_API_KEY or GOOGLE_API_KEY "
+            "No LLM provider is configured. Configure Cloudflare credentials, GROQ_API_KEY or GOOGLE_API_KEY "
             "in backend/.env."
         )
     tracker = current.get()

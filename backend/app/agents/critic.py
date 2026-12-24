@@ -33,7 +33,11 @@ def _parse_critic(raw: str):
         verdict = str(parsed.get("verdict") or "").upper()
         if verdict not in {"APPROVE", "REVISE", "SEARCH", "INSUFFICIENT_EVIDENCE"}:
             return None
-        issues = parsed.get("issues") if isinstance(parsed.get("issues"), list) else []
+        issues = parsed.get("issues")
+        if not isinstance(issues, list) or any(not isinstance(i, dict) for i in issues):
+            return None
+        if not isinstance(parsed.get("missing_research_angles", []), list):
+            return None
         missing = (
             parsed.get("missing_research_angles")
             if isinstance(parsed.get("missing_research_angles"), list)
@@ -103,6 +107,7 @@ def critic_node(state):
             "edit_lines": [],
         }
 
+    verdict = None
     edit_lines = set()
     missing = list(state.get("missing_angles") or [])
     search = not evidence
@@ -160,7 +165,7 @@ def critic_node(state):
                         issues.append(reason)
                 if parsed["feedback"]:
                     issues.append(parsed["feedback"])
-                if not parsed["issues"] and not parsed["feedback"]:
+                if not issues:
                     issues.append("Review requested.")
                 if verdict == "REVISE" and not edit_lines:
                     # Recoverable: writer can append/repair the single claim or
@@ -171,7 +176,7 @@ def critic_node(state):
     # Quick mode still gets one recovery search when evidence is missing.
     if mode == "quick" and search and int(state.get("search_rounds") or 0) == 0:
         limit = max(limit, 1)
-    approved = not issues and not insufficient
+    approved = verdict == "APPROVE" and not issues and not insufficient and not search
     if approved:
         status = "approved"
     elif insufficient and count >= limit:
