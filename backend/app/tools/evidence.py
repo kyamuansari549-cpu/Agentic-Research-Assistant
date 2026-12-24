@@ -743,6 +743,11 @@ def check_draft(draft, evidence):
         seen_claims.add(normalized)
         factual_claims += 1
         cid = claim["claim_id"]
+        deadline = re.search(r"\bby\s+((?:19|20)\d{2})\b", text, re.IGNORECASE)
+        if (deadline and int(deadline[1]) < date.today().year
+                and re.search(r"\b(?:will|could be|may be|is projected to|is expected to)\b", text, re.IGNORECASE)
+                and not re.search(r"\b(?:previously|forecasted|was projected|was expected|predicted|estimated that|projected that)\b", text, re.IGNORECASE)):
+            problems.append(f"Claim {cid} presents a past deadline as future. Attribute the historical forecast or omit it.")
         if len(claim["source_ids"]) > 3:
             problems.append(f"Claim {cid} has excessive citations. Split it or cite only direct support.")
         terms = content_terms(text)

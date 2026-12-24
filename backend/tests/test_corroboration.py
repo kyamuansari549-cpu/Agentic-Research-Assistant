@@ -119,3 +119,33 @@ def test_separate_search(providers):
     assert r["verify_enabled"] and r["verification_sources"][0]["id"] == "V1"
     assert all(s["id"].startswith("S") for s in r["evidence"])
     assert any("site:unep.org" in c.args[0] for c in researcher._throttled_search.call_args_list)
+
+
+def test_uncited_authority_for_written_percentage(monkeypatch):
+    text = "Freshwater reserves declined by 3 percent in dry regions"
+    extra = dict(id="S2", authority_score=0.9, url="https://unesco.org/water", passage=text)
+    sample = dict(state, verification_sources=[], evidence=[source, extra],
+                  draft_report="## Water\n" + text + " [S1].")
+    response = dict(claim_id="C2", verdict="supported", source="V_S2", quote=text)
+    monkeypatch.setattr(audit, "call_llm", Mock(return_value=json.dumps([response])))
+    assert audit.crosscheck(sample)[0]["verdict"] == "supported"
+    extra["url"] = "https://www.epa.gov/water"
+    assert audit.crosscheck(sample)[0]["verdict"] == "unclear"
+
+
+def test_invalid_verification_is_distinct_from_missing_evidence(monkeypatch):
+    monkeypatch.setattr(audit, "call_llm", Mock(return_value="truncated"))
+    result = audit.crosscheck(state)[0]
+    assert result["verdict"] == "unclear"
+    assert result["reason"] == "Invalid verifier response."
+
+
+def test_expired_forecast():
+    for text, stale in [
+        ("By 2020, millions could be living in dry regions", True),
+        ("Millions will live in dry regions by 2020", True),
+        ("Millions were projected to live in dry regions by 2020", False),
+        ("Millions will live in dry regions by 2099", False),
+    ]:
+        issues = check_draft(text + " [S1].", [source])[1]
+        assert any("past deadline" in issue for issue in issues) == stale

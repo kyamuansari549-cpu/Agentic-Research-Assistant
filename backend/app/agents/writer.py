@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import date
 
 from app.tools.corroboration import outline
 from app.tools.evidence import (
@@ -301,7 +302,9 @@ def writer_node(state):
         )
         coverage = state.get("coverage") or {}
         draft = call_llm(
-            SYSTEM_PROMPT + "\n" + guidance,
+            SYSTEM_PROMPT + f"\nCurrent year is {date.today().year}. Omit outdated forecasts or explicitly "
+            "describe them as historical projections. Prefer a few well supported estimates "
+            "over lists of unrelated numbers.\n" + guidance,
             f"Question\n{state['query']}\n\nPassages\n{passages}\n\n"
             f"Cover these angles\n{chr(10).join(angles)}\n\n"
             f"Candidate sources by angle. Confirm support before citing.\n{json.dumps(outline(evidence, angles))}\n"

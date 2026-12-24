@@ -231,7 +231,13 @@ def critic_node(state):
         approved = False
         status = "verification_incomplete"
         unverified = ", ".join(c["claim_id"] for c in checks if c["verdict"] == "unclear")
-        issues.append(f"Independent confirmation unavailable for {unverified}. Review these claims.")
+        reasons = {}
+        for check in checks:
+            if check["verdict"] == "unclear":
+                reason = check.get("reason") or "Unknown reason."
+                reasons[reason] = reasons.get(reason, 0) + 1
+        summary = " ".join(f"{n} x {reason}" for reason, n in reasons.items())
+        issues.append(f"Independent confirmation unavailable for {unverified}. {summary}")
     elif approved:
         status = "approved"
     elif insufficient and count >= limit:
