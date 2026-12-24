@@ -89,3 +89,59 @@ def test_search_and_repair_with_claim_id_and_blank_line(monkeypatch):
     )
     result, reason = writer.repair({**state, **review}, SOURCES)
     assert not reason and result.startswith("# Dates") and "2040 [S2]" in result
+
+
+def test_partial_edits_retry_only_missing_and_keep_success(monkeypatch):
+    state = dict(
+        query="ozone",
+        evidence=SOURCES,
+        edit_lines=[1, 2, 3],
+        has_draft=True,
+        revision_count=1,
+        draft_report="Old [S1]\nUnsupported [S1]\nRepeated [S1]",
+    )
+    model = Mock(
+        side_effect=[
+            '{"1":"Recovery around 2040 [S1].","2":"Wrong 2050 [S2]"}',
+            '{"edits":[{"line":1,"action":"delete"},{"line":2,"action":"delete"},{"line":3,"action":"delete"}]}',
+        ]
+    )
+    monkeypatch.setattr(writer, "call_llm", model)
+    result = writer.writer_node(state)
+    assert result["draft_report"] == "Recovery around 2040 [S1]."
+    audit = result["quality"]["repair"]
+    assert audit["applied"] == [1, 2, 3] and audit["deleted"] == [2, 3]
+    assert "Retry ONLY these original lines: [2, 3]" in model.call_args.args[1]
+
+
+def test_unresolved_edit_cannot_be_approved(monkeypatch):
+    state = dict(
+        query="ozone",
+        evidence=SOURCES,
+        edit_lines=[1, 2],
+        has_draft=True,
+        revision_count=1,
+        draft_report="Old [S1]\nUnsupported [S1]",
+    )
+    monkeypatch.setattr(writer, "call_llm", Mock(side_effect=['{"1":"Recovery [S1]"}', "{}"]))
+    result = writer.writer_node(state)
+    assert result["quality"]["repair"]["pending"] == [2]
+    monkeypatch.setattr(critic, "call_llm", Mock(return_value='{"verdict":"APPROVE","issues":[]}'))
+    assert not critic.critic_node({**state, **result})["approved"]
+
+
+def test_reviewer_sees_late_support_and_publisher(monkeypatch):
+    evidence = [dict(SOURCES[0], domain="agency.test", passage="First. " * 170 + "Late support.")]
+    model = Mock(return_value='{"verdict":"APPROVE","issues":[]}')
+    monkeypatch.setattr(critic, "call_llm", model)
+    critic.critic_node(
+        dict(query="topic", evidence=evidence, cited=["S1"], draft_report="Finding [S1]")
+    )
+    assert "Late support." in model.call_args.args[1]
+    assert "agency.test" in model.call_args.args[1]
+
+
+def test_repeated_claim_preserves_distinct_citations_and_negation():
+    cleaned, count = writer._remove_exact_repeats("Fact [S1]\nFact [S1]\nFact [S2]\nNot fact [S1]")
+    assert count == 1 and cleaned == "Fact [S1]\nFact [S2]\nNot fact [S1]"
+    assert not check_draft("Fact [S1]\nNot fact [S1]", SOURCES)[1]

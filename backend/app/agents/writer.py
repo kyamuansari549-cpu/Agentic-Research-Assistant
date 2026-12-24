@@ -19,7 +19,11 @@ Use only facts supported by these passages. Use short neutral headings and
 one claim per line. Cite the strongest directly supporting passage [S1].
 Usually cite one or two sources, never more than three per claim. Check each
 source independently for support. Split compound claims. Prefer primary data
-and scientific assessments. Never cite a whole list to imply agreement.
+and scientific assessments when equally relevant. Publisher estimates are only
+ranking hints. Before writing, match every causal step or comparison to a specific
+passage. Omit claims about relative magnitude, dominance or future effects unless
+the cited passage explicitly compares the same quantities, timeframe and conditions.
+Never cite a whole list to imply agreement.
 Plan each section around a distinct question. Lead with a direct answer,
 explain causal steps, compare measurements with projections and their assumptions,
 and identify concrete gaps. Use dates and figures once. Omit empty sections,
@@ -57,7 +61,8 @@ def _parse_edits(raw: str):
     return edits
 
 
-def repair(state, evidence):
+def repair(state, evidence, audit=None):
+    audit = {} if audit is None else audit
     original = state["draft_report"]
     lines = original.splitlines()
     eligible = {index for index, line in enumerate(lines, 1) if line.strip()}
@@ -97,7 +102,9 @@ def repair(state, evidence):
             _, issues, _ = check_draft(lines[index - 1], evidence)
             if issues:
                 diagnostics.append(f"{index}: {' '.join(issues)}")
-    context = original if 0 in allowed or "repeat" in feedback or "Duplicate" in feedback else targets
+    context = ("\n".join(f"{i}: {line}" for i, line in enumerate(lines, 1))
+               if 0 in allowed or re.search(r"repeat|duplicat|repet", feedback, re.IGNORECASE)
+               else targets)
     prompt = (
         f"Question\n{state['query']}\nLines to edit or context for addition\n{context}\n"
         f"Allowed lines: {sorted(allowed)}\nFeedback\n{feedback}\n"
@@ -111,74 +118,115 @@ unsupported claim. Line 0 appends a missing claim; multiple appends are allowed.
 Use supplied passages only. Do not rewrite unlisted lines. For repeated claims
 preserve unique facts and delete redundant lines. For unsupported claims use
 direct evidence or remove them. Cite only one or two strongest supporting sources.
-Do not delete the entire report."""
-    last_error = "The model returned invalid edit JSON."
+Address every requested line. Remove unsupported comparisons when direct evidence
+is absent. Never append a paraphrase of an existing claim. Preserve qualifications.
+Use original line numbers, including during a retry. Do not delete the entire report."""
+    pending = set(allowed)
+    new_lines = list(lines)
+    appends = []
+    errors = {}
+    audit.update(requested=sorted(allowed), deleted=[], rejected=[], attempts=0)
     for attempt in range(2):
-        raw = call_llm(
-            system,
-            prompt if attempt == 0 else prompt + f"\nPrevious edit error: {last_error}\nReturn corrected JSON only.",
-            temperature=0.0,
-            task="repair",
-        )
+        audit["attempts"] += 1
+        instructions = prompt
+        if attempt:
+            instructions = (
+                prompt.replace(f"Allowed lines: {sorted(allowed)}", f"Allowed lines: {sorted(pending)}")
+                + f"\nRetry ONLY these original lines: {sorted(pending)}."
+                + f"\nEarlier results: {json.dumps(errors)}\nReturn corrected JSON only."
+            )
+        try:
+            raw = call_llm(system, instructions, temperature=0.0, task="repair")
+        except RuntimeError:
+            errors.update(dict.fromkeys(pending, "Revision service unavailable."))
+            break
         try:
             edits = _parse_edits(raw)
         except (ValueError, TypeError):
-            last_error = "The model returned invalid edit JSON."
+            errors.update(dict.fromkeys(pending, "Invalid edit JSON."))
             continue
-        new_lines = list(lines)
-        appends = []
-        applied = 0
-        rejected = []
+        batch = pending.copy()
         for edit in edits:
-            try:
-                line_number = int(edit.get("line", edit.get("claim_id", "") or -1))
-            except (TypeError, ValueError):
-                claim_id = str(edit.get("claim_id") or "")
-                line_number = claim_lines.get(claim_id, -1)
-            if line_number not in allowed:
-                rejected.append(f"Line {line_number} was not requested.")
+            cid = str(edit.get("claim_id") or "")
+            target = edit.get("line")
+            n = claim_lines.get(cid, claim_lines.get(str(target), -1))
+            if n == -1 and str(target).isascii() and str(target).isdigit() and len(str(target)) < 7:
+                n = int(target)
+            if n == 0 and not state.get("search_needed") and 0 not in allowed:
+                audit["rejected"].append("Unrequested append.")
+                continue
+            if n not in pending and not (n == 0 and 0 in batch):
+                audit["rejected"].append("Unrequested or already edited line.")
                 continue
             action = str(edit.get("action") or "replace").casefold()
             value = str(edit.get("text") or edit.get("replacement") or "").strip()
+            problem = ""
             if action == "delete":
-                if line_number == 0:
-                    rejected.append("Append edit had no text.")
-                    continue
-                new_lines[line_number - 1] = ""
-                applied += 1
-                continue
-            if len(value.splitlines()) != 1:
-                rejected.append(f"Line {line_number} must contain a single claim.")
-                continue
-            _, problems, _ = check_draft(value, evidence)
-            if problems:
-                rejected.append(f"Line {line_number} failed validation. {problems[0]}")
-                continue
-            if line_number == 0:
-                appends.append(value)
+                if not n:
+                    problem = "Cannot delete an append slot."
+                else:
+                    value = ""
+            elif not value or len(value.splitlines()) != 1:
+                problem = "Supply one complete line or explicitly delete."
+            elif n and value == lines[n-1].strip():
+                problem = "The line was unchanged."
             else:
-                new_lines[line_number - 1] = value
-            applied += 1
-        result = "\n".join([line for line in new_lines if line.strip()] + appends)
-        if applied and result != original and any(
-            c["source_ids"] for c in extract_claims(result) if not c.get("is_heading")
-        ):
-            return result, ""
-        last_error = (
-            rejected[0]
-            if rejected
-            else "The edited text was unchanged."
-            if result == original
-            else "No valid edits were returned."
-        )
-    return original, last_error
+                _, problems, _ = check_draft(value, evidence)
+                if problems:
+                    problem = problems[0]
+                elif any(CITATION.sub("", text).strip() == CITATION.sub("", value).strip()
+                         for i, text in enumerate(new_lines + appends, 1) if i != n):
+                    problem = "This would duplicate an existing claim."
+            if problem:
+                errors[n] = problem
+                audit["rejected"].append(f"Line {n}: {problem}")
+                continue
+            if n:
+                new_lines[n-1] = value
+                if not value:
+                    audit["deleted"].append(n)
+            else:
+                appends.append(value)
+            pending.discard(n)
+            errors.pop(n, None)
+        if not pending:
+            break
+        for n in pending:
+            errors.setdefault(n, "No edit returned.")
+    result = "\n".join([line for line in new_lines if line.strip()] + appends)
+    if not any(c["source_ids"] for c in extract_claims(result) if not c.get("is_heading")):
+        pending = allowed
+        audit["deleted"] = []
+        errors = dict.fromkeys(allowed, "No cited claim would remain.")
+    audit.update(applied=sorted(allowed - pending), pending=sorted(pending),
+                 reasons=[f"Line {n}: {errors[n]}" for n in sorted(pending)])
+    if not audit["applied"]:
+        return original, " ".join(audit["reasons"])
+    return result, ""
+
+
+def _remove_exact_repeats(draft):
+    """Only collapse identical standalone sentences with identical citations."""
+    seen = set()
+    kept = []
+    removed = 0
+    for line in draft.splitlines():
+        key = line.strip()
+        if key and not key.startswith(("#", "|", ">")) and CITATION.search(key):
+            if key in seen:
+                removed += 1
+                continue
+            seen.add(key)
+        kept.append(line)
+    return "\n".join(kept), removed
 
 
 def writer_node(state):
     evidence = state.get("evidence", [])
     reason = ""
+    audit = {}
     if evidence and state.get("has_draft") and state.get("revision_count"):
-        draft, reason = repair(state, evidence)
+        draft, reason = repair(state, evidence, audit)
     elif evidence:
         options = state.get("options", {})
         mode = options.get("mode", "deep")
@@ -226,6 +274,7 @@ def writer_node(state):
             "Insufficient evidence was retrieved to answer this question reliably. "
             "Try a narrower question or retry later."
         )
+    draft, removed = _remove_exact_repeats(draft) if not reason else (draft, 0)
     draft, issues, cited = check_draft(draft, evidence)
     claims = extract_claims(draft)
     return {
@@ -238,6 +287,9 @@ def writer_node(state):
             {"type": "citation_validation", "message": issue} for issue in issues
         ],
         "quality": {
+            "repair": audit,
+            "removed_duplicates": removed + (state.get("quality") or {}).get("removed_duplicates", 0),
+            "draft_flags": issues,
             "claims": len([claim for claim in claims if not claim.get("is_heading")]),
             "cited_sources": len(cited),
             "citation_issues": len(issues),

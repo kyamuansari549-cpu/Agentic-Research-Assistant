@@ -132,6 +132,9 @@ def describe(node, output):
             f" ({metrics.get('rejected_irrelevant', 0)} irrelevant rejected, "
             f"{metrics.get('duplicates_removed', 0)} duplicates removed)"
         )
+    if node == "writer" and (audit := (output.get("quality") or {}).get("repair")):
+        message = (f"Applied {len(audit['applied'])} of {len(audit['requested'])} requested edits"
+                   f" · {len(audit['pending'])} unresolved")
     if node == "writer" and output.get("repair_failed"):
         message = "Kept the original draft because the edits failed validation"
     if node == "critic":

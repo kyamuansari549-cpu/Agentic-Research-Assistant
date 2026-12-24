@@ -223,6 +223,16 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
         {metrics && <p>Evidence · {metrics.accepted ?? evidence.length} accepted · {metrics.rejected_irrelevant ?? 0} irrelevant rejected · {metrics.duplicates_removed ?? 0} duplicates removed · {metrics.domains ?? new Set(evidence.map(s => s.domain).filter(Boolean)).size} domains</p>}
         {coverage?.overall_coverage && <p>Coverage · {coverage.overall_coverage}{coverage.missing_angles?.length ? ` · Missing: ${coverage.missing_angles.join("; ")}` : ""}</p>}
         {quality?.claims != null && <p>Claims identified · {quality.claims} · Automated draft flags · {quality.citation_issues ?? 0}</p>}
+        {quality?.repair?.requested && <details open={quality.repair.pending.length > 0}>
+          <summary>Revision · {quality.repair.applied.length} of {quality.repair.requested.length} edits applied · {quality.repair.pending.length} unresolved</summary>
+          <p>Attempts · {quality.repair.attempts} · Deleted lines · {quality.repair.deleted.length} · Rejected edits · {quality.repair.rejected.length}</p>
+          {quality.repair.reasons.map((reason, i) => <p key={i}>{reason}</p>)}
+        </details>}
+        {quality?.removed_duplicates > 0 && <p>Exact repeats removed · {quality.removed_duplicates}</p>}
+        {quality?.draft_flags?.length > 0 && <details>
+          <summary>Automated checks requiring attention</summary>
+          <ul>{quality.draft_flags.map((flag, i) => <li key={i}>{flag}</li>)}</ul>
+        </details>}
         {quality && <p>Evidence review · {approved ? "Reviewer approved" : matched ? "Passage match only" : "Unconfirmed"} · Automated checks cannot establish factual accuracy.</p>}
         {quality?.strong_source_count != null && <p>Cited sources with a high authority score · {quality.strong_source_count} of {quality.cited_sources} (estimated)</p>}
         {!approved && quality?.review_actions?.some(a => a.reason) && <details>

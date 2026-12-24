@@ -457,6 +457,10 @@ def source_block(sources, max_passage_chars=None):
         meta = " ".join(
             str(value) for value in (source.get("year") or "", authors) if value
         )
+        if source.get("domain"):
+            meta += f" | {source['domain']} | {source.get('source_type', 'web')}"
+            if source.get("authority_score", 0) >= 0.75:
+                meta += " | higher authority estimate"
         passage = _clean_source_text(source.get("passage", ""))
         if max_passage_chars:
             passage = passage[:max_passage_chars]
@@ -680,10 +684,9 @@ def check_draft(draft, evidence):
         text = CITATION.sub("", claim["text"]).strip()
         if not re.search(r"\w", text):
             continue
-        normalized = " ".join(tokenize(text))
+        normalized = " ".join(text.casefold().split())
         if normalized and normalized in seen_claims and not claim.get("is_heading"):
             problems.append(f"Duplicate claim {claim['claim_id']}.")
-        seen_claims.add(normalized)
         if claim.get("is_heading"):
             factual_heading = bool(
                 numbers(text)
@@ -699,6 +702,7 @@ def check_draft(draft, evidence):
                     f"Factual heading {claim['claim_id']} needs a source ID."
                 )
             continue
+        seen_claims.add(normalized)
         factual_claims += 1
         cid = claim["claim_id"]
         if len(claim["source_ids"]) > 3:

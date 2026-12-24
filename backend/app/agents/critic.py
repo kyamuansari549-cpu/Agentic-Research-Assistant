@@ -9,7 +9,11 @@ from app.tools.llm import call_llm
 from app.tools.review import direct_definition, numbered
 
 SYSTEM_PROMPT = """Compare every claim against the specific passages cited beside it.
-Check names, numbers, units, concept distinctions, omitted research angles,
+Accept faithful paraphrases without verbatim quotes. Explain exactly what is
+missing when rejecting a passage. Allow brief distinctions between related concepts
+when they clarify the question. Require direct comparative evidence for relative
+impact, rankings or causal magnitude. Use SEARCH with a concrete query if essential
+support is absent, otherwise remove unsupported tangents. Check names, numbers, units, concept distinctions, omitted research angles,
 conflicting uncited evidence, and whether conclusions exceed the evidence.
 Check each attribution separately, including dates of projections. Flag
 paraphrased repetition, irrelevant citation bundles and outdated evidence.
@@ -85,8 +89,11 @@ def _parse_critic(raw: str):
 def critic_node(state):
     count = state.get("revision_count", 0)
     issues = list(state.get("citation_issues", []))
+    repair = (state.get("quality") or {}).get("repair") or {}
+    if repair.get("pending"):
+        issues.extend(repair["reasons"])
     evidence = state.get("evidence", [])
-    if direct_definition(state):
+    if not issues and direct_definition(state):
         return {
             "review_status": "source_matched",
             "approved": False,
@@ -127,8 +134,8 @@ def critic_node(state):
         cited = set(state.get("cited", []))
         cited_passages = [source for source in evidence if source["id"] in cited]
         uncited = [source for source in evidence if source["id"] not in cited]
-        # Full cited passages plus uncited evidence (bounded) so omitted
-        # angles/conflicts are visible to the critic.
+        # The evidence registry already bounds passage length. Avoid cutting
+        # supporting sentences out of a cited passage during review.
         passages = cited_passages + uncited[:3] if cited_passages else evidence[:8]
         claims = extract_claims(state["draft_report"])
         locations = {c["claim_id"]: c["line"] for c in claims}
@@ -141,7 +148,7 @@ def critic_node(state):
                 f"Coverage\n{json.dumps(coverage)[:3000]}\n"
                 f"Claim IDs to draft lines\n{json.dumps(locations)}\n"
                 f"Draft\n{numbered(state['draft_report'])}\n"
-                f"Passages\n{source_block(passages, max_passage_chars=1000)}",
+                f"Passages\n{source_block(passages)}",
                 temperature=0.0,
                 task="critic",
             )
@@ -163,6 +170,8 @@ def critic_node(state):
                 for issue in parsed["issues"]:
                     cid = str(issue.get("claim_id") or "")
                     line = locations.get(cid, issue.get("line"))
+                    if issue.get("suggested_action") == "retrieve" and issue.get("suggested_query"):
+                        search = True
                     refs = issue.get("supporting_sources")
                     suggestion = issue.get("suggested_query")
                     if search and isinstance(suggestion, str) and suggestion.strip():
@@ -186,7 +195,7 @@ def critic_node(state):
                     issues.append(parsed["feedback"])
                 if not issues:
                     issues.append("Review requested.")
-                if (verdict == "REVISE" or search) and not edit_lines:
+                if search and not edit_lines:
                     # Recoverable: writer can append/repair the single claim or
                     # critic feedback will identify the gap on the next pass.
                     edit_lines.add(0)
