@@ -88,3 +88,30 @@ def test_no_pooled_numbers():
         dict(id="S2", passage="Outlook to 2050."),
     ]
     assert check_draft("Demand rises 55% by 2050 [S1][S2].", sources)[1]
+
+
+def test_report_baseline_fallback_and_global_id(monkeypatch):
+    bad = "By 2050 water consumption will rise by 55% compared to current levels [S1]."
+    other = "By 2040, 40% of people may face serious scarcity [S1]."
+    evidence = [dict(id="S1", title="Study", passage=bad + " " + other)]
+    draft = "# Forecasts\n" + bad + "\n" + other
+    flags = check_draft(draft, evidence)[1]
+    assert len(flags) == 1 and "C2" in flags[0]
+    model = Mock(return_value=json.dumps({"2": bad.replace("will", "could")}))
+    monkeypatch.setattr(writer, "call_llm", model)
+    audit_log = {}
+    fixed, reason = writer.repair(
+        dict(query="Water", draft_report=draft, citation_issues=flags), evidence, audit_log
+    )
+    assert not reason and fixed == "# Forecasts\n" + other
+    assert audit_log["omitted_projection"] == 2 and model.call_count == 2
+    assert all("C2" in error and "C1" not in error for error in audit_log["rejected"])
+
+
+def test_unrelated_forecast_is_not_a_baseline():
+    passage = "By 2040, 40% may face scarcity. From 2000 to 2050 demand rises by 55% under the baseline scenario."
+    assert not check_draft(
+        "Under current policies, 40% may face scarcity by 2040 [S1].",
+        [dict(id="S1", passage=passage)],
+    )[1]
+    assert check_draft("By 2050 demand rises by 55% [S1].", [dict(id="S1", passage=passage)])[1]

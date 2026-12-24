@@ -670,12 +670,23 @@ def projection_error(text, passage):
     years = set(re.findall(r"\b(?:19|20)\d{2}\b", text))
     if not years or not re.search(r"\d\s*(?:%|percent\b)", text, re.IGNORECASE):
         return ""
-    dates = set(re.findall(r"\b(?:19|20)\d{2}\b", passage))
-    if len(dates) >= 2 and years < dates and re.search(
-        r"\b(current|today|present|now)\b", text, re.IGNORECASE
-    ) and re.search(r"\b(between|from|baseline|relative to|compared to)\b", passage, re.IGNORECASE):
-        return "must preserve the source baseline year instead of using current levels."
-    if re.search(r"business.as.usual|if current policies|baseline scenario", passage, re.IGNORECASE):
+    # A publication date or the year of an unrelated forecast is not a baseline.
+    # Only compare sentences containing this percentage.
+    percent = r"\b(\d+(?:\.\d+)?)\s*(?:%|percent\b)"
+    figures = set(re.findall(percent, text, re.IGNORECASE))
+    related = " ".join(sentence for sentence in re.split(r"(?<=[.!?])\s+", passage)
+                       if figures.intersection(re.findall(percent, sentence, re.IGNORECASE)))
+    relative = re.search(
+        r"\b(?:compared (?:to|with)|relative to|from|versus|vs\.?)\s+(?:the\s+)?"
+        r"(?:current|present|today|now)\b", text, re.IGNORECASE)
+    change = re.search(
+        r"\b(?:increase|decrease|grow|growth|decline|rise|fall|drop|reduc|higher|lower)\w*\s+"
+        r"(?:(?:of|by|about|around|nearly)\s+){0,2}\d+(?:\.\d+)?\s*(?:%|percent\b)"
+        r"|\d+(?:\.\d+)?\s*(?:%|percent\b)\s+(?:increase|decrease|growth|decline|rise|fall|drop|reduction)\b",
+        text, re.IGNORECASE)
+    if len(years) < 2 and (relative or change):
+        return "needs an explicit baseline year and target year for the percentage change."
+    if re.search(r"business.as.usual|if current policies|baseline scenario", related, re.IGNORECASE):
         if not re.search(r"\b(if|assuming|scenario|under|unless)\b|business.as.usual", text, re.IGNORECASE):
             return "must state the projection scenario."
     return ""

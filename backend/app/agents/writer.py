@@ -77,10 +77,19 @@ def repair(state, evidence, audit=None):
     eligible = {index for index, line in enumerate(lines, 1) if line.strip()}
     allowed = set(state.get("edit_lines", [])) & (eligible | {0})
     claim_lines = {c["claim_id"]: c["line"] for c in extract_claims(original)}
+    baseline_lines = set()
+
+    def report_issue(n, message):
+        ids = [cid for cid, line in claim_lines.items() if line == n]
+        return re.sub(r"\bC(\d+)\b", lambda m: ids[int(m[1])-1]
+                      if 0 < int(m[1]) <= len(ids) else "on this line", message)
+
     for problem in state.get("citation_issues", []):
         match = re.search(r"\bC\d+\b", problem)
         if match and match[0] in claim_lines:
             allowed.add(claim_lines[match[0]])
+            if "explicit baseline year" in problem:
+                baseline_lines.add(claim_lines[match[0]])
     if state.get("citation_issues") and not allowed - {0}:
         allowed.update(i for i in eligible if not lines[i-1].lstrip().startswith("#")
                        and check_draft(lines[i-1], evidence)[1])
@@ -110,7 +119,7 @@ def repair(state, evidence, audit=None):
         if index:
             _, issues, _ = check_draft(lines[index - 1], evidence)
             if issues:
-                diagnostics.append(f"{index}: {' '.join(issues)}")
+                diagnostics.append(f"{index}: {' '.join(report_issue(index, issue) for issue in issues)}")
     context = ("\n".join(f"{i}: {line}" for i, line in enumerate(lines, 1))
                if 0 in allowed or re.search(r"repeat|duplicat|repet", feedback, re.IGNORECASE)
                else targets)
@@ -129,7 +138,10 @@ preserve unique facts and delete redundant lines. For unsupported claims use
 direct evidence or remove them. Cite only one or two strongest supporting sources.
 Address every requested line. Remove unsupported comparisons when direct evidence
 is absent. Never append a paraphrase of an existing claim. Preserve qualifications.
-Use original line numbers, including during a retry. Do not delete the entire report."""
+Use original line numbers, including during a retry. For a percentage change use a passage explicitly naming the baseline year,
+target year, quantity and scenario. Do not infer dates from unrelated forecasts.
+If no such evidence exists, omit that percentage or explicitly delete the line.
+Do not delete the entire report."""
     pending = set(allowed)
     new_lines = list(lines)
     appends = []
@@ -182,7 +194,7 @@ Use original line numbers, including during a retry. Do not delete the entire re
             else:
                 _, problems, _ = check_draft(value, evidence)
                 if problems:
-                    problem = problems[0]
+                    problem = report_issue(n, problems[0])
                 elif any(CITATION.sub("", text).strip() == CITATION.sub("", value).strip()
                          for i, text in enumerate(new_lines + appends, 1) if i != n):
                     problem = "This would duplicate an existing claim."
@@ -202,6 +214,19 @@ Use original line numbers, including during a retry. Do not delete the entire re
             break
         for n in pending:
             errors.setdefault(n, "No edit returned.")
+    # After bounded retries, omit only an isolated ungrounded projection.
+    # Keep the draft for review if omission would erase a section or other claims.
+    if len(pending) == 1 and pending <= baseline_lines:
+        n = next(iter(pending))
+        remaining = [s for s in new_lines[n:] if s.strip()]
+        candidate = "\n".join(new_lines[:n-1] + new_lines[n:] + appends)
+        if (len(extract_claims(lines[n-1])) == 1 and remaining
+                and not remaining[0].lstrip().startswith("#")
+                and not check_draft(candidate, evidence)[1]):
+            new_lines[n-1] = ""
+            pending.remove(n)
+            audit["deleted"].append(n)
+            audit["omitted_projection"] = n
     result = "\n".join([line for line in new_lines if line.strip()] + appends)
     if not any(c["source_ids"] for c in extract_claims(result) if not c.get("is_heading")):
         pending = allowed
