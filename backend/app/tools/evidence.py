@@ -96,6 +96,7 @@ def public_link(url: str) -> bool:
         if (
             parts.scheme not in ("http", "https")
             or not host
+            or parts.path.casefold().endswith("undefined")
             or parts.username
             or parts.password
             or re.search(r"[\s<>()\\]", str(url))
@@ -147,11 +148,9 @@ def _authority(domain: str, record: dict) -> float:
         return 1.0
     if domain.endswith((".gov", ".mil", ".edu", ".ac.in", ".gov.in", ".nic.in")):
         return 0.9
-    if domain.endswith(".org"):
-        return 0.55
     if record.get("doi") or record.get("arxiv_id") or record.get("venue"):
         return 0.75
-    return 0.35
+    return 0.55 if domain.endswith(".org") else 0.35
 
 
 def _record_text(record: dict) -> tuple[str, str, str]:
@@ -205,6 +204,8 @@ def score_record(record: dict, query: str, angles=(), entities=()) -> dict:
     if isinstance(rank, int) and rank >= 0:
         provider_signal = max(provider_signal, 1.0 / (rank + 2))
     authority = _authority(domain, record)
+    if "snapshot." in domain or domain.startswith("archive.") or "archived" in title.casefold():
+        authority *= 0.4
     score = (
         0.42 * query_cov
         + 0.18 * angle_cov
@@ -212,7 +213,7 @@ def score_record(record: dict, query: str, angles=(), entities=()) -> dict:
         + 0.12 * title_cov
         + 0.06 * phrase
         + 0.04 * provider_signal
-        + 0.04 * authority
+        + 0.04 * authority + 0.15 * (authority - 0.35)
     )
     definition_intent = bool(
         re.search(r"\b(what is|what are|define|meaning of)\b", query, re.IGNORECASE)
@@ -325,6 +326,12 @@ def select_evidence(records, query=None, angles=(), entities=(), limit=24):
                 "dictionary_like": False,
             }
         )
+        if (query and not _matches_focus(query, title)
+                and re.search(r"ground[- ]level ozone|tropospheric ozone", title, re.IGNORECASE)
+                and not re.search(r"ground[- ]level|tropospher", query, re.IGNORECASE)):
+            metrics["rejected_irrelevant"] += 1
+            metrics["rejected"] += 1
+            continue
         if query and (not _is_relevant(scored, query, entities)
                       or not _matches_focus(query, f"{title} {passage}")):
             metrics["rejected"] += 1
@@ -365,7 +372,7 @@ def select_evidence(records, query=None, angles=(), entities=(), limit=24):
         selected, domain_counts = [], {}
         for candidate in candidates:
             domain = candidate["domain"]
-            if domain_counts.get(domain, 0) >= 3 and len(candidates) > limit:
+            if domain_counts.get(domain, 0) >= 2:
                 continue
             selected.append(candidate)
             domain_counts[domain] = domain_counts.get(domain, 0) + 1
@@ -583,6 +590,7 @@ def extract_claims(draft: str):
     claims = []
     heading = ""
     paragraph = []
+    first_line = 0
 
     def flush():
         if not paragraph:
@@ -598,6 +606,7 @@ def extract_claims(draft: str):
                 claims.append(
                     {
                         "claim_id": f"C{len(claims) + 1}",
+                        "line": first_line,
                         "text": piece,
                         "heading": heading,
                         "source_ids": [
@@ -606,7 +615,7 @@ def extract_claims(draft: str):
                     }
                 )
 
-    for raw_line in str(draft or "").splitlines():
+    for line_number, raw_line in enumerate(str(draft or "").splitlines(), 1):
         line = raw_line.strip()
         if not line:
             flush()
@@ -618,6 +627,7 @@ def extract_claims(draft: str):
                 claims.append(
                     {
                         "claim_id": f"C{len(claims) + 1}",
+                        "line": line_number,
                         "text": heading,
                         "heading": "",
                         "source_ids": [
@@ -631,6 +641,8 @@ def extract_claims(draft: str):
         if re.fullmatch(r"[-|: *]+", line):
             flush()
             continue
+        if not paragraph:
+            first_line = line_number
         paragraph.append(line)
         if CITATION.search(line) or line.endswith((".", "!", "?")):
             flush()
@@ -663,6 +675,7 @@ def check_draft(draft, evidence):
     draft = CITATION.sub(validate, draft).strip()
     factual_claims = 0
     seen_claims = set()
+    prior = []
     for claim in extract_claims(draft):
         text = CITATION.sub("", claim["text"]).strip()
         if not re.search(r"\w", text):
@@ -687,11 +700,26 @@ def check_draft(draft, evidence):
                 )
             continue
         factual_claims += 1
+        cid = claim["claim_id"]
+        if len(claim["source_ids"]) > 3:
+            problems.append(f"Claim {cid} has excessive citations. Split it or cite only direct support.")
+        terms = content_terms(text)
+        # Flag for review only. Similar statements can have different qualifications.
+        if len(terms) >= 7:
+            negative = bool(re.search(r"\b(no|not|never|without)\b", text, re.IGNORECASE))
+            for other, words, values, negated in prior:
+                if negative != negated:
+                    continue
+                if (values == numbers(text) and len(words & terms) / min(len(words), len(terms)) >= 0.9
+                        and len(words & terms) / len(words | terms) >= 0.65):
+                    problems.append(f"Claim {cid} may repeat {other}. Merge or clarify the distinction.")
+                    break
+            prior.append((cid, terms, numbers(text), negative))
         ids = [key for key in claim["source_ids"] if key in registry]
         if not ids:
             problems.append(f"Claim {claim['claim_id']} needs an inline source ID.")
             continue
-        reference = source_block([registry[key] for key in ids])
+        reference = " ".join(str(registry[key].get("passage") or "") for key in ids)
         if numbers(text) - numbers(reference):
             problems.append(
                 f"A number in claim {claim['claim_id']} is missing from its cited passages."

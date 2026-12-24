@@ -363,6 +363,7 @@ def write_results(results: dict, out_dir: str | Path) -> dict[str, Path]:
 
 def run_live(cases, providers):
     from app.agents.critic import SYSTEM_PROMPT, _parse_critic
+    from app.agents.writer import SYSTEM_PROMPT as writer_prompt
     from app.tools import llm
     from app.usage import Usage, current
 
@@ -389,7 +390,7 @@ def run_live(cases, providers):
         prompt = json.dumps({"question": case["question"], "evidence": evidence})
         draft_prompt = prompt + "\nDraft\n" + case["draft"]
         for task, system, body in (
-            ("writer", "Answer only from evidence. Cite each claim with [S#].", prompt),
+            ("writer", writer_prompt, prompt),
             ("critic", SYSTEM_PROMPT, draft_prompt),
             ("repair", "Correct the draft using only evidence. Cite each claim with [S#].", draft_prompt),
         ):
@@ -409,6 +410,8 @@ def run_live(cases, providers):
                     if task == "critic":
                         parsed = _parse_critic(answer)
                         row["verdict"] = parsed and parsed["verdict"]
+                        if row["verdict"] == "APPROVE" and (parsed["issues"] or parsed["missing"]):
+                            row["verdict"] = "INVALID"
                         row["correct"] = row["verdict"] == case["expected_verdict"]
                     else:
                         row["citation_issues"] = check_draft(answer, evidence)[1]
@@ -430,7 +433,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--topics", default=str(TOPICS_PATH))
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--cases", help="Public fixed-evidence JSON for live runs")
-    parser.add_argument("--providers", default="groq,nvidia")
+    parser.add_argument("--providers", default="groq,nvidia", help="Comma-separated providers: groq,nvidia,gemini,cloudflare")
     args = parser.parse_args(argv)
 
     if args.live:

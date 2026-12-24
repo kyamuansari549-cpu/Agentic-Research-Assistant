@@ -44,6 +44,7 @@ class AgentState(TypedDict, total=False):
     search_needed: bool
     simple_definition: bool
     edit_lines: list[int]
+    review_actions: list[dict]
     has_draft: bool
     repair_failed: bool
     repair_reason: str

@@ -124,7 +124,7 @@ def researcher_node(state: AgentState) -> dict:
     fetch_papers = scope != "web" and (
         papers is None or (revision and scope == "papers")
     )
-    paper_queries = [query]
+    paper_queries = queries[:1] if revision else [query]
     if mode == "academic" and angles:
         for angle in angles:
             if angle.casefold() != query.casefold() and validate_query(angle, query, entities):
@@ -188,13 +188,17 @@ def researcher_node(state: AgentState) -> dict:
         and search_rounds == 0
         and scope != "papers"
     ):
-        missing = coverage["missing_angles"][:2]
+        missing = coverage["missing_angles"][:2] or [
+            row["question"] for row in coverage["research_angles"] if row["coverage"] == "partial"
+        ][:1]
         recovery_queries = [
             angle if validate_query(angle, query, entities) else query
             for angle in missing
         ] or [query]
         recovery_records = []
-        for index, recovery_query in enumerate(recovery_queries):
+        for index, recovery_query in enumerate(dict.fromkeys(recovery_queries)):
+            if recovery_query in web_queries:
+                recovery_query += " primary study official assessment"
             recovery_records.extend(_safe_search(recovery_query, 6, f"recovery-{index + 1}"))
         if recovery_records:
             recovered, recovery_metrics = select_evidence(
