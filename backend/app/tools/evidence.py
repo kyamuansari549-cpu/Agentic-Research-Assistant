@@ -42,6 +42,7 @@ TRACKING_PARAMS = {
 }
 AUTHORITY_DOMAINS = {
     "nasa.gov", "noaa.gov", "epa.gov", "who.int", "nih.gov", "cdc.gov",
+    "unwater.org", "unesco.org", "fao.org", "un.org", "unicef.org", "wri.org", "ipcc.ch",
     "unep.org", "wmo.int", "worldbank.org", "imf.org", "oecd.org",
     "nature.com", "science.org", "pubmed.ncbi.nlm.nih.gov",
     "semanticscholar.org", "openalex.org", "arxiv.org", "crossref.org",
@@ -139,6 +140,16 @@ def canonical_url(url: str) -> str:
 
 def _domain(url: str) -> str:
     return (urlsplit(url).hostname or "").casefold().removeprefix("www.")
+
+
+def eligible_for_research(record):
+    title, _, url = _record_text(record)
+    host = _domain(url).rstrip(".")
+    social = ("linkedin.com", "facebook.com", "instagram.com", "tiktok.com",
+              "twitter.com", "x.com", "reddit.com", "medium.com", "blogspot.com")
+    return not (any(host == s or host.endswith("." + s) for s in social)
+                or re.search(r"/(?:opinion|op-eds?|blogs?)/", urlsplit(url).path, re.IGNORECASE)
+                or re.match(r"^(?:opinion|op-ed|sponsored)\s*[:|]", title, re.IGNORECASE))
 
 
 def _authority(domain: str, record: dict) -> float:
@@ -654,6 +665,22 @@ def extract_claims(draft: str):
     return claims
 
 
+def projection_error(text, passage):
+    """Check the comparison period and scenario separately from numeric overlap."""
+    years = set(re.findall(r"\b(?:19|20)\d{2}\b", text))
+    if not years or not re.search(r"\d\s*(?:%|percent\b)", text, re.IGNORECASE):
+        return ""
+    dates = set(re.findall(r"\b(?:19|20)\d{2}\b", passage))
+    if len(dates) >= 2 and years < dates and re.search(
+        r"\b(current|today|present|now)\b", text, re.IGNORECASE
+    ) and re.search(r"\b(between|from|baseline|relative to|compared to)\b", passage, re.IGNORECASE):
+        return "must preserve the source baseline year instead of using current levels."
+    if re.search(r"business.as.usual|if current policies|baseline scenario", passage, re.IGNORECASE):
+        if not re.search(r"\b(if|assuming|scenario|under|unless)\b|business.as.usual", text, re.IGNORECASE):
+            return "must state the projection scenario."
+    return ""
+
+
 def check_draft(draft, evidence):
     """Reject unregistered citations and validate claims deterministically."""
     registry = {source["id"]: source for source in evidence or []}
@@ -734,6 +761,13 @@ def check_draft(draft, evidence):
             problems.append(f"Claim {claim['claim_id']} needs an inline source ID.")
             continue
         reference = " ".join(str(registry[key].get("passage") or "") for key in ids)
+        if re.search(r"\d\s*(?:%|percent\b)", text, re.IGNORECASE):
+            passages = [str(registry[k].get("passage") or "") for k in ids]
+            complete = [p for p in passages if not numbers(text) - numbers(p)]
+            if not complete:
+                problems.append(f"Claim {cid} needs one passage containing all figures, or separate the statistics.")
+            elif all(projection_error(text, p) for p in complete):
+                problems.append(f"Claim {cid} {projection_error(text, complete[0])}")
         if numbers(text) - numbers(reference):
             problems.append(
                 f"A number in claim {claim['claim_id']} is missing from its cited passages."

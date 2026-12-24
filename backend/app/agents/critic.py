@@ -4,7 +4,7 @@ import json
 import re
 
 from app.config import settings
-from app.tools.corroboration import crosscheck
+from app.tools.corroboration import crosscheck, recovery_queries
 from app.tools.evidence import extract_claims, source_block
 from app.tools.llm import call_llm
 from app.tools.review import direct_definition, numbered
@@ -204,11 +204,19 @@ def critic_node(state):
                     # Recoverable: writer can append/repair the single claim or
                     # critic feedback will identify the gap on the next pass.
                     edit_lines.add(0)
+    targeted = recovery_queries(state, checks) if (
+        checks and not count and "search_rounds" in state and state["search_rounds"] < 2
+        and state.get("options", {}).get("mode") != "quick"
+    ) else []
+    if targeted:
+        search = True
     for check in checks:
         if check["verdict"] == "supported":
             continue
         reason = f"{check['claim_id']} independent review {check['verdict']}. {check['reason']}"
         if check["verdict"] == "unclear":
+            if targeted:
+                issues.append(f"{check['claim_id']} needs a second source. Searching for corroboration.")
             continue
         issues.append(reason)
         edit_lines.add(check["line"])
@@ -233,6 +241,7 @@ def critic_node(state):
     else:
         status = "needs_review"
     return {
+        "verification_queries": targeted,
         "edit_lines": sorted(edit_lines),
         "review_actions": actions,
         "search_needed": search,

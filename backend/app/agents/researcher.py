@@ -10,7 +10,13 @@ from app.agents.planner import validate_query
 from app.config import settings
 from app.state import AgentState
 from app.tools.corroboration import domains, reserve
-from app.tools.evidence import assess_coverage, canonical_url, score_record, select_evidence
+from app.tools.evidence import (
+    assess_coverage,
+    canonical_url,
+    eligible_for_research,
+    score_record,
+    select_evidence,
+)
 from app.tools.paper_search import filter_relevant_papers, search_papers
 from app.tools.web_search import web_search
 
@@ -100,12 +106,13 @@ def researcher_node(state: AgentState) -> dict:
     revision = bool(state.get("revision_count"))
     search_rounds = int(state.get("search_rounds") or 0)
 
+    recovery = state.get("verification_queries", [])[:4] if revision else []
     if revision:
         missing = state.get("missing_angles") or []
         targeted = [
             angle for angle in missing if validate_query(angle, query, entities)
         ]
-        queries = targeted[:2] or [query]
+        queries = list(dict.fromkeys(recovery + targeted[:2]))[:4] or [query]
     else:
         queries = [
             task["description"]
@@ -120,18 +127,20 @@ def researcher_node(state: AgentState) -> dict:
     else:
         web_queries = queries[: 2 if mode == "quick" else 4]
 
+    institutions = [name for name in plan.get("institutions", [])
+                    if re.fullmatch(r"[\w &.-]{2,70}", name)]
     verify = mode in {"deep", "academic"} and scope != "papers" and bool(
-        domains(query) or re.search(r"science|biology|chemistry|physics|environment|energy|medical|economic",
+        institutions or domains(query) or re.search(r"science|biology|chemistry|physics|environment|energy|medical|economic",
                                     str(plan.get("domain", "")), re.IGNORECASE))
     trusted = domains(query)
     if verify and not revision:
-        web_queries.append(query[:250] + " scientific assessment " +
+        web_queries.append(query[:180] + " " + " ".join(institutions[:1]) + " scientific assessment " +
                            " OR ".join("site:" + d for d in trusted[:3]))
     papers = [] if scope == "web" else state.get("papers")
     # Papers-only critic SEARCH must retrieve again; ordinary revision with
     # existing papers does not repeat the same paper query.
     fetch_papers = scope != "web" and (
-        papers is None or (revision and scope == "papers")
+        papers is None or bool(recovery) or (revision and scope == "papers")
     )
     paper_queries = queries[:1] if revision else [query]
     if mode == "academic" and angles:
@@ -176,7 +185,7 @@ def researcher_node(state: AgentState) -> dict:
                         f"[researcher] paper search failed: {type(exc).__name__}",
                         flush=True,
                     )
-            papers = fetched
+            papers = (papers or []) + fetched if recovery else fetched
 
     held = reserve(independent.result(), query) if independent else state.get("verification_sources", [])
     paper_records = []
@@ -192,6 +201,18 @@ def researcher_node(state: AgentState) -> dict:
                 }
             )
     candidates = paper_records + records
+    if verify:
+        candidates = [r for r in candidates if eligible_for_research(r)]
+    if recovery:
+        held = list(held)
+        urls = {canonical_url(s["url"]) for s in held}
+        for i, target in enumerate(recovery):
+            group = [r for r in records if r.get("angle_id") == f"a{i+1}"]
+            for source in reserve(group + paper_records, target)[:3]:
+                url = canonical_url(source["url"])
+                if url not in urls:
+                    urls.add(url)
+                    held.append({**source, "id": f"V{len(held)+1}"})
     evidence, metrics = select_evidence(candidates, query, angles, entities, limit)
     if previous:
         evidence = _merge_previous(previous, evidence, query, angles, entities, limit, state.get("cited") or ())
@@ -216,6 +237,8 @@ def researcher_node(state: AgentState) -> dict:
             if recovery_query in web_queries:
                 recovery_query += " primary study official assessment"
             recovery_records.extend(_safe_search(recovery_query, 6, f"recovery-{index + 1}"))
+        if verify:
+            recovery_records = [r for r in recovery_records if eligible_for_research(r)]
         if recovery_records:
             recovered, recovery_metrics = select_evidence(
                 recovery_records, query, angles, entities, limit
