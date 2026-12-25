@@ -1,5 +1,6 @@
 """Conservative checks for English rewriting tasks."""
 import re
+from collections import Counter
 
 from app.tools.evidence import _quantities, numbers
 
@@ -9,10 +10,37 @@ CAUSAL = re.compile(r"\b(?:caused?|causes|resulted in|led to|due to|proved|demon
 QUALIFIERS = re.compile(r"\b(?:preliminary|definitive|significant\w*|randomized|controlled|conclusive|always|all|only|universally|proven)\b", re.IGNORECASE)
 
 
+_WORDS = "zero one two three four five six seven eight nine ten".split()
+_QUANTITY_WORD = re.compile(
+    r"\b(" + "|".join(_WORDS) + r")(?=\s+(?:hundred|thousand|million|billion|seconds?|minutes?|hours?|days?|weeks?|years?)\b)"
+)
+_BOUNDS = re.compile(
+    r"(?<![\w.])(?:(more than|less than|at least|at most|about|every)\s+)?"
+    r"(\d+(?:[.,]\d+)*)(?:\s+(hundred|thousand|million|billion|trillion)\b)?"
+)
+
+
+def _comparison_text(text):
+    text = re.sub(r"\ba (?=(?:million|billion|thousand)\b)", "one ", text.lower())
+    text = _QUANTITY_WORD.sub(lambda m: str(_WORDS.index(m[0])), text)
+    text = re.sub(r"\bover (?=\d+\s+(?:million|billion|thousand)\b)", "more than ", text)
+    return re.sub(r"\b(?:do not have|don't have|have no) access\b", "lack access", text)
+
+
 def safe(source, output, *, rewrite=False):
     if not output.strip():
         return False
+    if rewrite:
+        original_source, original_output = source, output
+        source, output = map(_comparison_text, (source, output))
+        if Counter(_BOUNDS.findall(source)) != Counter(_BOUNDS.findall(output)):
+            return False
     before, after = numbers(source), numbers(output)
+    if rewrite:
+        # Preserve case-sensitive unit differences when both forms use digits.
+        if (numbers(original_source) == numbers(original_output)
+                and Counter(_quantities(original_source)) != Counter(_quantities(original_output))):
+            return False
     if set(_quantities(output)) - set(_quantities(source)):
         return False
     if rewrite and set(_quantities(source)) != set(_quantities(output)):
@@ -20,8 +48,15 @@ def safe(source, output, *, rewrite=False):
     if re.search(r"\b(?:no|without|not|never|cannot)\b.{0,42}\b(?:caus\w+|control|comparison)", source, re.IGNORECASE):
         if not re.search(r"\b(?:no|without|not|never|cannot)\b.{0,42}\b(?:caus\w+|control|comparison)", output, re.IGNORECASE):
             return False
-    if rewrite and len(re.findall(r"[.!?](?:\s|$)", output)) > len(re.findall(r"[.!?](?:\s|$)", source)):
-        return False
+    if rewrite:
+        # Permit splitting a coordinated sentence at an existing numeric clause.
+        def sentences(text):
+            return len(re.findall(r"[.!?](?:\s|$)", text))
+
+        splits = len(re.findall(r"[,;]\s+(?:and\s+)?(?:every\s+)?\d+\b", source))
+        numeric_starts = len(re.findall(r"[.!?]\s+(?:every\s+)?\d+\b", output))
+        if sentences(output) > sentences(source) + min(splits, numeric_starts):
+            return False
     if after - before or (rewrite and before != after):
         return False
     if (NEGATION.search(source) is not None) != (NEGATION.search(output) is not None):

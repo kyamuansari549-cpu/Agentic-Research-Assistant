@@ -58,6 +58,25 @@ def test_qualifiers(monkeypatch, bad):
     assert paraphraser.paraphrase(STUDY) == good
 
 
+def test_casual_water_rewrite(monkeypatch):
+    source = (
+        "More than 1 million people die each year from lack of access to safe water and sanitation, "
+        "and every 2 minutes a child dies from a water or sanitation-related disease. "
+        "Access to safe water and sanitation improves health and helps families protect themselves from illness and disease."
+    )
+    good = (
+        "Over a million people die each year because they don't have access to safe water and sanitation. "
+        "Every two minutes, a child dies from a water or sanitation-related disease. "
+        "Safe water and sanitation improve health and help families protect themselves from illness and disease."
+    )
+    for old, new in [("million", "billion"), ("Over a", "One"), ("two", "three"),
+                     ("minutes", "hours"), ("Every", "In")]:
+        model = Mock(side_effect=[good.replace(old, new), good])
+        monkeypatch.setattr(paraphraser, "call_llm", model)
+        assert paraphraser.paraphrase(source, "casual") == good
+        assert model.call_count == 2
+
+
 @pytest.mark.parametrize("size", [1, 40])
 def test_bus_summary(monkeypatch, size):
     source = ("Daily ridership rose from 100 to 130. Costs rose 20%. There was no control group. "

@@ -44,5 +44,8 @@ def paraphrase(text: str, style: str = "academic") -> str:
         result = call_llm(system_prompt, user_prompt, temperature=0.15)
         if safe(text, result, rewrite=True):
             return result
-        system_prompt += " Stay closer to the text and retain the original qualifiers verbatim."
-    raise ValueError("The rewrite changed a quantity or qualifier. Original retained. Try a shorter passage.")
+        system_prompt += (
+            " Keep the original sentence count. Copy numerical phrases exactly, including "
+            "digits, scales, frequency words and comparison limits. Keep negations verbatim."
+        )
+    raise ValueError("Could not verify that the rewrite preserved the original meaning. Your text is unchanged.")
