@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 # ── Original research pipeline ────────────────────────────────────────────────
 
 class ResearchRequest(BaseModel):
+    force_refresh: bool = False
     query: str
     mode: str = Field("deep", pattern="^(quick|deep|academic)$")
     scope: str = Field("all", pattern="^(all|web|papers)$")

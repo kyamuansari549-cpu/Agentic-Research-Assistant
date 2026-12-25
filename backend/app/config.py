@@ -38,6 +38,20 @@ class Settings(BaseSettings):
 
     # --- Database (Supabase Postgres) ---
     database_url: str = "sqlite:///data.db"
+    report_cache_enabled: bool = False
+    report_cache_coalescing: bool = False
+    report_cache_version: str = Field("v1", min_length=1)
+    report_cache_max_entries: int = Field(5000, ge=1)
+    report_cache_public_questions: dict[str, int] = Field(default_factory=lambda: {
+        "How are sodium-ion batteries changing electric vehicles?": 72,
+        "What does research say about sleep and memory?": 168,
+        "How do cities keep streets cool during heat waves?": 720,
+        "How does reading on paper affect comprehension?": 720,
+        "Which crops grow best in vertical farms?": 168,
+        "What explains the rise of smaller language models?": 72,
+        "How does music affect concentration while studying?": 168,
+        "What makes a building energy efficient?": 720,
+    })
     db_pool_size: int = Field(5, ge=1, le=50)
     shared_state: bool = False
     max_run_usd: float | None = Field(None, gt=0, allow_inf_nan=False)

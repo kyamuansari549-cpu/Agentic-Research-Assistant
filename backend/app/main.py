@@ -129,7 +129,12 @@ def start_research(req: ResearchRequest, user: dict = Depends(get_current_user))
         raise HTTPException(400, "Query cannot be empty")
     _limit_text(req.query, MAX_QUERY_CHARS, "Query")
     limit_user(user["id"], "research", max_requests=10)
-    return ResearchJobResponse(job_id=jobs.enqueue(user["id"], req.query.strip(), req.model_dump(exclude={"query"})))
+    if req.force_refresh:
+        limit_user(user["id"], "research-refresh", max_requests=3)
+    options = req.model_dump(exclude={"query", "force_refresh"})
+    return ResearchJobResponse(job_id=jobs.enqueue(
+        user["id"], req.query.strip(), options, force_refresh=req.force_refresh
+    ))
 
 
 @app.get("/api/research/{job_id}/stream")

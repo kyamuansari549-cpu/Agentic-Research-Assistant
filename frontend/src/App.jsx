@@ -357,8 +357,11 @@ function Workspace({ reset }) {
     });
   }
 
-  async function handleSubmit() {
-    const question = query.trim();
+  function handleSubmit() {
+    return runResearch(query.trim(), options);
+  }
+
+  async function runResearch(question, requestOptions) {
     if (!question) return;
     if (!user) return setPreview("login");
     stopStream();
@@ -372,7 +375,7 @@ function Workspace({ reset }) {
     clearError(); setIsRunning(true); setHasStarted(true);
     setActivityOpen(false); setActiveReportId(null); setFollowUps([]); setCompareId("");
     try {
-      const jobId = await startResearch(question, options);
+      const jobId = await startResearch(question, requestOptions);
       if (run !== generation.current) {
         cancelResearch(jobId);
         return;
@@ -704,7 +707,7 @@ function Workspace({ reset }) {
 
                 {report && (
                   <Rise className="convo-block" delay={0.1}>
-                    <ReportView key={activeReportId} reportId={activeReportId} report={report} metadata={metadata} chartPath={chartPath} />
+                    <ReportView onRefresh={() => runResearch(submittedQuery, {...metadata.options, force_refresh:true})} key={activeReportId} reportId={activeReportId} report={report} metadata={metadata} chartPath={chartPath} />
                   </Rise>
                 )}
 

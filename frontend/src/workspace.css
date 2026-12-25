@@ -146,6 +146,8 @@ mark {background:#eac35655;color:inherit;}
 .evidence-pair {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr)); gap:12px; overflow-wrap:anywhere}
 .claim-review textarea {display:block; width:100%; min-height:6rem; padding:10px; background:transparent; color:inherit; font:inherit; border:1px solid currentColor; border-radius:8px}
 .claim-review small {display:block; margin:8px 0}
+
+.cache-info { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin:16px 0; padding:12px 16px; border-left:3px solid var(--c-finalize); background:rgba(85,175,159,.09); line-height:1.6 }
 .history-filter {width: 96%; margin: 4px 2% 10px; padding: 8px; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 8px;}
 .verification, .verification-detail, .compare-report {
   margin: 1rem 0; padding: 1rem; border: 1px solid var(--border);

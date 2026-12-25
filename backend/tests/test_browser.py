@@ -241,6 +241,28 @@ def test_workspace(user, providers, monkeypatch, tmp_path):
         assert "LastPageMarker" in gap_finder.call_llm.call_args.args[1]
         page.locator(".new-chat-btn").click()
         page.wait_for_selector(".hero")
+        from test_report_cache import approved
+
+        from app import db, report_cache
+
+        monkeypatch.setattr(settings, "report_cache_enabled", True)
+        question = "How are sodium-ion batteries changing electric vehicles?"
+        options = dict(mode="deep", scope="all", format="report")
+        key, ttl = report_cache.policy(question, options)
+        with db.get_conn() as conn:
+            report_cache.store(conn.cursor(), key, ttl, approved(), time.time())
+        calls = planner.call_llm.call_count
+        page.locator(".composer textarea").fill(question)
+        page.locator(".composer textarea").press("Enter")
+        expect(page.locator(".cache-info")).to_contain_text("No new model calls")
+        assert planner.call_llm.call_count == calls
+        with page.expect_request("**/api/research") as request:
+            page.get_by_text("Generate fresh report", exact=True).click()
+        assert request.value.post_data_json == dict(query=question, force_refresh=True, **options)
+        page.wait_for_selector(".review-warning")
+        assert planner.call_llm.call_count == calls + 1
+        page.locator(".new-chat-btn").click()
+        page.wait_for_selector(".hero")
         planner.call_llm.side_effect = RuntimeError("Private error details")
         page.locator("textarea").fill("Test a failed provider")
         page.locator(".composer textarea").press("Enter")

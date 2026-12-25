@@ -34,7 +34,7 @@ function slugify(text, seen) {
   return slug;
 }
 
-export default function ReportView({ reportId, report, metadata = {}, chartPath }) {
+export default function ReportView({ onRefresh, reportId, report, metadata = {}, chartPath }) {
   const [edits, setEdits] = useState({});
   const [notes, setNotes] = useState(metadata.notes || []);
   const [quote, setQuote] = useState("");
@@ -173,6 +173,13 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
           <button onClick={() => window.print()}>Print / PDF</button>
         </div>}
       </div>
+      {metadata.delivery_type === "cached" && <aside className="cache-info">
+        <div><strong>Saved research · Cache hit</strong>
+          <div>Originally generated {new Date(metadata.original_generated_at * 1000).toLocaleString()}</div>
+          <small>Sources and review were reused. No new model calls.</small>
+        </div>
+        {onRefresh && <button className="copy-btn no-print" onClick={onRefresh}>Generate fresh report</button>}
+      </aside>}
       <div className="reading-info">{Math.max(1, Math.ceil(report.split(/\s+/).length / 220))} min read · {evidence.length} source{evidence.length === 1 ? "" : "s"}</div>
       {message && <p role="status">{message}</p>}
       {!approved && !matched && !sample && (

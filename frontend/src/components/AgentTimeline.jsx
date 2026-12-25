@@ -2,6 +2,7 @@ import { motion } from "framer-motion";
 import { EASE } from "./motion.jsx";
 
 const AGENT_META = {
+  cache: { label: "CACHE", color: "var(--c-finalize)" },
   planner: { label: "PLANNER", color: "var(--c-planner)" },
   researcher: { label: "RESEARCHER", color: "var(--c-researcher)" },
   coder: { label: "CODER", color: "var(--c-coder)" },
