@@ -35,8 +35,47 @@ def test_history_cursor_and_filter():
 
 def test_follow_up(monkeypatch):
     report = "a " * 12000 + "unique finding" + " b" * 10000
-    sources = [dict(id="S1", passage="The measured efficiency reached 22%.", url="https://example.org")]
+    sources = [
+        dict(id="S1", passage="The measured efficiency reached 22%.", url="https://example.org")
+    ]
     assert "unique finding" in follow_up.context(report, "unique finding", sources)[0]
-    for answer in ["Efficiency reached 42% [S1].", "Efficiency reached 22% [S9].", "Efficiency reached 22%."]:
+    for answer in [
+        "Efficiency reached 42% [S1].",
+        "Efficiency reached 22% [S9].",
+        "Efficiency reached 22%.",
+    ]:
         monkeypatch.setattr(follow_up, "call_llm", lambda *a, **kw: answer)
-        assert follow_up.answer_follow_up(report, "Efficiency?", [], sources) == follow_up.UNSUPPORTED
+        assert (
+            follow_up.answer_follow_up(report, "Efficiency?", [], sources) == follow_up.UNSUPPORTED
+        )
+
+
+def test_semantic_review(monkeypatch):
+    from app.tools import verification
+
+    evidence = [dict(id="S1", passage="The two panels produced more power.")]
+    for raw, expected in [
+        ('{"C1/S1":{"supported":true,"quote":"The two panels produced more power."}}', True),
+        ('{"C1/S1":{"supported":true,"quote":"The two panels produced less power."}}', False),
+        ('{"C1/S1":{"supported":false}}', False),
+        ("{}", False),
+        ("invalid", False),
+    ]:
+        monkeypatch.setattr(verification, "call_llm", lambda *a, **kw: raw)
+        assert (
+            verification.verify_answer("Two panels produced more power [S1].", evidence) is expected
+        )
+
+
+def test_compare_ownership(user):
+    from fastapi import HTTPException
+
+    from app.reports import report_follow_up
+    from app.schemas import FollowUpRequest
+
+    with db.get_conn() as conn:
+        db.insert_report(conn.cursor(), "a", user[0]["id"], "question", "answer", None, {})
+        db.insert_report(conn.cursor(), "b", "other", "question", "answer", None, {})
+    with pytest.raises(HTTPException) as error:
+        report_follow_up("a", FollowUpRequest(question="compare", compare_id="b"), user[0])
+    assert error.value.status_code == 404

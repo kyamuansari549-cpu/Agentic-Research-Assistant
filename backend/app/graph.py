@@ -8,6 +8,7 @@ from app.agents.researcher import researcher_node
 from app.agents.writer import writer_node
 from app.state import AgentState
 from app.tools.evidence import check_draft, render_citations
+from app.tools.verification import evidence_summary
 
 
 def finalize_node(state: AgentState) -> dict:
@@ -32,7 +33,7 @@ def finalize_node(state: AgentState) -> dict:
         "revision_count": state["revision_count"],
         "retrieval_metrics": state.get("retrieval_metrics", {}),
         "coverage": state.get("coverage", {}),
-        "quality": state.get("quality", {}),
+        "quality": {**(state.get("quality") or {}), "verification": evidence_summary(state.get("quality") or {}, state.get("evidence", []))},
         "plan": state.get("plan", {}),
     }
 

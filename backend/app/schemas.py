@@ -22,6 +22,7 @@ class FollowUpTurn(BaseModel):
 
 
 class FollowUpRequest(BaseModel):
+    compare_id: str | None = Field(None, max_length=64)
     question: str
     history: list[FollowUpTurn] = Field(default_factory=list, max_length=10)
 

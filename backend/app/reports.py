@@ -42,13 +42,26 @@ def report_follow_up(report_id: str, req: FollowUpRequest, user: dict = Depends(
     report = db.get_report(user["id"], report_id)
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
+    evidence = list(report["metadata"].get("evidence") or [])
+    if req.compare_id and req.compare_id != report_id:
+        other = get_report(req.compare_id, user)
+        next_id = max((int(s["id"][1:]) for s in evidence), default=0) + 1
+        evidence = [dict(s, title="Current report · " + s.get("title", "")) for s in evidence]
+        for i, source in enumerate(other["metadata"].get("evidence") or []):
+            evidence.append(
+                dict(
+                    source,
+                    id=f"S{next_id + i}",
+                    title="Comparison report · " + source.get("title", ""),
+                )
+            )
     history = [turn.model_dump() for turn in req.history[-10:]]
     try:
         answer = answer_follow_up(
             report["report_markdown"],
             req.question,
             history,
-            (report.get("metadata") or {}).get("evidence", []),
+            evidence,
         )
     except RuntimeError as exc:
         raise HTTPException(503, "Follow-up service unavailable") from exc
