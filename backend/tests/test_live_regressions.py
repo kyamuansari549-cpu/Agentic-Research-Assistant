@@ -58,6 +58,31 @@ def test_qualifiers(monkeypatch, bad):
     assert paraphraser.paraphrase(STUDY) == good
 
 
+def test_academic_water_rewrite(monkeypatch):
+    source = (
+        "More than 1 million people die each year from lack of access to safe water and sanitation, "
+        "and every 2 minutes a child dies from a water or sanitation-related disease. "
+        "Access to safe water and sanitation improves health and helps families protect themselves from illness and disease. "
+        "It means reduced child and maternal mortality rates. It means improved hygiene, privacy, and safety for women and girls. "
+        "It means reduced physical injury from constant lifting and carrying heavy loads of water. "
+        "Now more than ever, access to safe water is critical to the health of families around the world."
+    )
+    good = source.replace("from lack", "due to a lack").replace("It means improved", "It improves").replace(
+        "It means reduced", "It reduces")
+    model = Mock(return_value=good)
+    monkeypatch.setattr(paraphraser, "call_llm", model)
+    retained = []
+    assert paraphraser.paraphrase(source, retained=retained) == good
+    assert not retained and model.call_count == 1
+    model.return_value = good.replace("2 minutes", "3 minutes")
+    result = paraphraser.paraphrase(source, retained=retained)
+    assert "2 minutes" in result and "3 minutes" not in result
+    assert "It reduces" in result and 1 in retained
+    model.return_value = source.replace("2 minutes", "3 minutes")
+    with pytest.raises(ValueError):
+        paraphraser.paraphrase(source, retained=[])
+
+
 def test_casual_water_rewrite(monkeypatch):
     source = (
         "More than 1 million people die each year from lack of access to safe water and sanitation, "

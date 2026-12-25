@@ -192,12 +192,13 @@ def paraphrase_text(req: ParaphraseRequest, user: dict = Depends(get_current_use
             detail=f"Invalid style '{style}'. Choose from: {', '.join(valid_styles)}",
         )
     try:
-        result = paraphrase(req.text, style)
+        retained = []
+        result = paraphrase(req.text, style, retained=retained)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
-    return ParaphraseResponse(original=req.text, paraphrased=result, style=style)
+    return ParaphraseResponse(original=req.text, paraphrased=result, style=style, retained_sentences=retained)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

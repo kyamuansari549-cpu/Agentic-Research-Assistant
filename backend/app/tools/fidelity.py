@@ -24,6 +24,9 @@ def _comparison_text(text):
     text = re.sub(r"\ba (?=(?:million|billion|thousand)\b)", "one ", text.lower())
     text = _QUANTITY_WORD.sub(lambda m: str(_WORDS.index(m[0])), text)
     text = re.sub(r"\bover (?=\d+\s+(?:million|billion|thousand)\b)", "more than ", text)
+    text = re.sub(r"\b(?:absence of|without|no) access\b", "lack of access", text)
+    text = re.sub(r"\b(?:due to|owing to|because of|as a result of) (?:a )?lack of access\b",
+                  "from lack of access", text)
     return re.sub(r"\b(?:do not have|don't have|have no) access\b", "lack access", text)
 
 

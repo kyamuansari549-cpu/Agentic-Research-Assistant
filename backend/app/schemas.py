@@ -61,6 +61,7 @@ class ParaphraseRequest(BaseModel):
 
 
 class ParaphraseResponse(BaseModel):
+    retained_sentences: list[int] = Field(default_factory=list)
     original: str
     paraphrased: str
     style: str

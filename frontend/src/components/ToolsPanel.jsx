@@ -134,6 +134,9 @@ function Paraphrase() {
             <div className="compare-divider" />
             <div>
               <p className="compare-label">Rewritten</p>
+              {result.retained_sentences?.length > 0 && <p role="status">
+                Partial rewrite. Original wording kept for sentence numbers {result.retained_sentences.join(", ")}.
+              </p>}
               <p className="compare-text">{result.paraphrased}</p>
             </div>
           </div>
