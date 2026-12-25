@@ -12,7 +12,9 @@ from app.tools.evidence import (
     extract_claims,
     normalize_citations,
     relevant_sources,
+    separate_claim_lines,
     source_block,
+    unsupported_claim_ids,
     writer_block,
 )
 from app.tools.grounding import LAYER, bindings
@@ -32,7 +34,9 @@ Preserve original publication year when known, baseline and target years, units,
 region and scenario. Never turn a historic baseline into current levels. Separate
 demand from consumption, stocks from flows, and projections from observations.
 Do not infer causation from two numbers. Omit unrelated local examples. Use short neutral headings and
-one claim per line. Cite the strongest directly supporting passage [S1].
+one sentence per line. End every sentence including the introduction and synthesis
+with the strongest directly supporting passage [S1]. Do not write a sentence about
+what this report covers or a generic call for more research.
 Usually cite one or two sources, never more than three per claim. Check each
 source independently for support. Split compound claims. Prefer primary data
 and scientific assessments when equally relevant. Publisher estimates are only
@@ -80,6 +84,27 @@ def _parse_edits(raw: str):
     return edits
 
 
+def _removable_lines(state, pending, lines):
+    """Conservative fallback after both repair attempts. Never remove a mixed paragraph."""
+    issues = state.get("citation_issues", [])
+    rejected = unsupported_claim_ids(issues, state.get("quality") or {})
+    rejected.update(a.get("claim_id") for a in state.get("review_actions", [])
+                    if a.get("type") in {"unsupported_claim", "duplicate"}
+                    and a.get("action") == "delete")
+    rejected.update(m[1] for issue in issues
+                    if (m := re.match(r"Claim (C\d+) (?:needs an inline source ID|cites a missing page)", issue)))
+    claims = extract_claims(state["draft_report"])
+    removable = []
+    for n in sorted(pending - {0}):
+        line = lines[n-1].strip()
+        matches = [c for c in claims if c["line"] == n]
+        if len(matches) != 1 or matches[0]["text"] != line or line.startswith(("#", "|", ">")):
+            continue
+        if matches[0]["claim_id"] in rejected:
+            removable.append(n)
+    return removable
+
+
 def repair(state, evidence, audit=None):
     audit = {} if audit is None else audit
     original = state["draft_report"]
@@ -117,9 +142,8 @@ def repair(state, evidence, audit=None):
     actions = state.get("review_actions") or []
     links.update(re.findall(r"\[(S\d+)\]", " ".join(state.get("citation_issues", []))))
     links.update(ref for action in actions for ref in action["sources"])
-    targets = "\n".join(
-        f"{index}: {lines[index - 1]}" for index in sorted(allowed) if index
-    )
+    numbered = {i: f"{i}: {line}" for i, line in enumerate(lines, 1)}
+    targets = "\n".join(numbered[index] for index in sorted(allowed) if index)
     feedback = state.get("critic_feedback", "")
     focus = f"{state['query']} {targets} {feedback}"
     usable = [s for s in evidence if s.get("link_status") != "missing"]
@@ -133,7 +157,7 @@ def repair(state, evidence, audit=None):
             _, issues, _ = check_draft(target, evidence, heading_only=target.lstrip().startswith("#"))
             if issues:
                 diagnostics.append(f"{index}: {' '.join(report_issue(index, issue) for issue in issues)}")
-    context = ("\n".join(f"{i}: {line}" for i, line in enumerate(lines, 1))
+    context = ("\n".join(numbered.values())
                if 0 in allowed or re.search(r"repeat|duplicat|repet", feedback, re.IGNORECASE)
                else targets)
     prompt = (
@@ -158,6 +182,9 @@ If no such evidence exists, omit that percentage or explicitly delete the line.
 Replace factual headings with neutral subject headings, retaining Markdown heading markers.
 When a conclusion repeats a body claim, keep only the distinct supported
 implication or delete the redundant line. Do not just rephrase it.
+Use exactly one sentence per line. Do not add a source ID to a claim just because
+it discusses the same topic. For an unsupported introduction use one directly
+supported finding. Delete generic introductions and calls for more research.
 Do not delete the entire report."""
     pending = set(allowed)
     new_lines = list(lines)
@@ -171,6 +198,8 @@ Do not delete the entire report."""
             instructions = (
                 prompt.replace(f"Allowed lines: {sorted(allowed)}", f"Allowed lines: {sorted(pending)}")
                 + f"\nRetry ONLY these original lines: {sorted(pending)}."
+                + "\nUse a short sentence from a supplied passage with its source ID, "
+                "or delete the line if there is no direct evidence. Do not repeat accepted findings."
                 + f"\nEarlier results: {json.dumps(errors)}\nReturn corrected JSON only."
             )
         try:
@@ -213,6 +242,8 @@ Do not delete the entire report."""
                 _, problems, _ = check_draft(value, evidence, heading_only=heading)
                 if heading != value.startswith("#") or (heading and not value.strip("# ")):
                     problems = ["Preserve the line type and use a nonempty neutral heading."]
+                elif not heading and len(extract_claims(value)) != 1:
+                    problems = ["Replace with one supported sentence only."]
                 if problems:
                     problem = report_issue(n, problems[0])
                 elif any(CITATION.sub("", text).strip() == CITATION.sub("", value).strip()
@@ -279,10 +310,19 @@ Do not delete the entire report."""
             audit["omitted_projections"] = sorted(omissions)
             if len(omissions) == 1:
                 audit["omitted_projection"] = next(iter(omissions))
+    if pending and audit["attempts"] == 2:
+        omitted = _removable_lines(state, pending, lines)
+        if omitted:
+            for n in omitted:
+                new_lines[n-1] = ""
+            pending.difference_update(omitted)
+            audit["deleted"].extend(omitted)
+            audit["omitted_claims"] = omitted
     result = "\n".join([line for line in new_lines if line.strip()] + appends)
     if not any(c["source_ids"] for c in extract_claims(result) if not c.get("is_heading")):
         pending = allowed
         audit["deleted"] = []
+        audit.pop("omitted_claims", None)
         audit.pop("omitted_projections", None)
         audit.pop("omitted_projection", None)
         errors = dict.fromkeys(allowed, "No cited claim would remain.")
@@ -345,7 +385,8 @@ def complete_sections(draft, state, evidence):
             n = int(key)
             value = value.strip()
             if (n in filled or not value or len(value.splitlines()) != 1 or value.startswith("#")
-                    or len(value) > 900 or check_draft(value, evidence)[1]):
+                    or len(value) > 900 or len(extract_claims(value)) != 1
+                    or check_draft(value, evidence)[1]):
                 continue
             # Only insert if this doesn't introduce another validation problem.
             candidate = lines.copy()
@@ -402,7 +443,11 @@ def writer_node(state):
                 " Distinguish surface smog from stratospheric depletion. A claim about "
                 "aerosol radiative effects cannot establish ozone destruction. When relevant "
                 "and directly supported, cover the chemical mechanism, UV consequences and "
-                "the role of controls in recovery. Cite assessments for projections."
+                "the role of controls in recovery. For each step look for direct evidence "
+                "of transport, UV breakdown, reactive chlorine or bromine and catalytic "
+                "ozone loss. Distinguish the effect on UV exposure from the chemistry. "
+                "Keep smog in a separate comparison, never as a second mechanism of "
+                "layer loss without direct evidence. Cite assessments for projections."
             )
         if mode == "academic":
             guidance += (
@@ -448,11 +493,21 @@ def writer_node(state):
             "Insufficient evidence was retrieved to answer this question reliably. "
             "Try a narrower question or retry later."
         )
+    if evidence and not reason:
+        draft = separate_claim_lines(normalize_citations(draft))
     draft, removed = _remove_exact_repeats(draft) if not reason else (draft, 0)
     draft, sections = complete_sections(draft, {**state, "repair_failed": bool(reason)}, evidence)
     evidence = check_links(evidence, {f"S{int(key)}" for key in CITATION.findall(normalize_citations(draft))})
     draft, issues, cited = check_draft(draft, evidence)
     claims = extract_claims(draft)
+    # A failed edit bypasses the next review. Keep the original decisions only
+    # when the draft is byte-for-byte identical, never after edits or reordering.
+    retained_checks = {}
+    if reason and draft == state.get("draft_report"):
+        retained_checks = {
+            key: (state.get("quality") or {}).get(key, [])
+            for key in ("independent_checks", "causal_checks")
+        }
     provider = state.get("author_provider", "")
     if tracker and not provider:
         provider = next((a["provider"] for a in reversed(tracker.attempts[prior_attempts:])
@@ -469,9 +524,12 @@ def writer_node(state):
             {"type": "citation_validation", "message": issue} for issue in issues
         ],
         "quality": {
+            **retained_checks,
             "sections": sections,
             "claim_bindings": bindings(claims, evidence, content_terms),
             "repair": audit,
+            "omitted_claim_count": (state.get("quality") or {}).get("omitted_claim_count", 0)
+            + len(audit.get("omitted_claims", [])),
             "removed_duplicates": removed + (state.get("quality") or {}).get("removed_duplicates", 0),
             "draft_flags": issues,
             "claims": len([claim for claim in claims if not claim.get("is_heading")]),

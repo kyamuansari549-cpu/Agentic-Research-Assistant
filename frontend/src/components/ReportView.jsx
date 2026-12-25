@@ -1,4 +1,4 @@
-import { linkLabels, reportExport } from "../reportExport";
+import { accessSummary, linkLabels, reportExport } from "../reportExport";
 import { EvidenceOverview, ClaimReview } from "./EvidenceReview";
 import { references } from "../references";
 import { saveNotes } from "../api";
@@ -178,15 +178,18 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
       {!approved && !matched && !sample && (
         <div className="review-warning" role="status">
           <strong>{exported.incomplete ? "Incomplete draft" : status === "insufficient_evidence" ? "Insufficient evidence" : status ? "Needs review" : "Review status unavailable"}</strong>
-          {pending > 0 && <strong> · {pending} unresolved edits of {quality.repair.requested.length}</strong>}
-          {pending > 0 && <ul>{quality.repair.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
+          {exported.summary && <p>{exported.summary}</p>}
           {exported.omitted.length > 0 && <p>Missing sections · {exported.omitted.join(", ")}. Run a new search for the missing evidence.</p>}
-          {feedback ? <p>{feedback}</p> : !status && <p>This report predates saved review results. Check its sources before relying on it.</p>}
-          {status === "revision_limit_reached" && <small>Revision limit reached</small>}
+          {!status && <p>This report predates saved review results. Check its sources before relying on it.</p>}
+          {(feedback || pending > 0) && <details open={!exported.summary || undefined}>
+            <summary>Review details{pending > 0 && " · " + pending + " unresolved"}</summary>
+            {feedback && <p>{feedback}</p>}
+            {pending > 0 && <ul>{quality.repair.reasons.filter(r => !feedback?.includes(r)).map((r, i) => <li key={i}>{r}</li>)}</ul>}
+          </details>}
         </div>
       )}
       {exported.links.length > 0 && <details className="source-access" open={exported.incomplete || undefined}>
-        <summary>Source access · {exported.links.length} unconfirmed or missing</summary>
+        <summary>Source access · {accessSummary(exported.links)}</summary>
         <p>These checks measure page availability at generation time. A restricted page may still open in your browser.</p>
         {exported.links.map(s => <p key={s.id}><button className="copy-btn" onClick={() => openSource(s.id)}>{s.id}</button> {linkLabels[s.link_status]}</p>)}
       </details>}

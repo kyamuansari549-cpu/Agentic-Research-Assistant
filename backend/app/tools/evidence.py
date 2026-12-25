@@ -651,6 +651,45 @@ def normalize_citations(text: str) -> str:
     return CITATION_GROUP.sub(replace, str(text or ""))
 
 
+def unsupported_claim_ids(issues, quality):
+    """Identify explicit failures. Inconclusive reviews and outages are not rejections."""
+    rejected = {row["claim_id"] for row in quality.get("causal_checks", [])
+                if row["verdict"] == "unsupported"}
+    for issue in issues:
+        if "direct mechanism" in issue or "ranking a cause" in issue:
+            if match := re.match(r"Claim (C\d+) ", issue):
+                rejected.add(match[1])
+    return rejected
+
+
+# Use identical sentence boundaries in the reviewer and the line-based editor.
+# A citation may follow punctuation, so never split before a source ID.
+_BOUNDARY = re.compile(
+    r"(?<!\bDr\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bProf\.)(?<!\bFig\.)(?<!\b[A-Z]\.)"
+    r"(?<!\be\.g\.)(?<!\bi\.e\.)(?<=[.!?\]])\s+(?=[A-Z0-9\"“])"
+)
+_STRUCTURED = re.compile(r"^\s*(?:[#|>]|[-*+]\s+|\d+[.)]\s+)")
+
+
+def separate_claim_lines(draft: str) -> str:
+    """Give each prose sentence an edit address without rewriting Markdown structures."""
+    lines = []
+    fence = ""
+    for line in draft.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith(("```", "~~~")):
+            if not fence:
+                fence = stripped[:3]
+            elif stripped.startswith(fence):
+                fence = ""
+            lines.append(line)
+        elif fence or line.startswith(("    ", "\t")) or _STRUCTURED.match(line):
+            lines.append(line)
+        else:
+            lines.extend(_BOUNDARY.split(line))
+    return "\n".join(lines)
+
+
 def extract_claims(draft: str):
     claims = []
     heading = ""
@@ -662,9 +701,7 @@ def extract_claims(draft: str):
             return
         text = " ".join(paragraph).strip()
         paragraph.clear()
-        pieces = re.split(
-            r"(?<=[.!?])\s+(?=[A-Z0-9\"“])|(?<=\])\s+(?=[A-Z0-9\"“])", text
-        )
+        pieces = _BOUNDARY.split(text)
         for piece in pieces:
             piece = piece.strip()
             if piece:

@@ -1,5 +1,25 @@
 import { expect, test } from "vitest";
-import { reportExport } from "./reportExport";
+import { accessSummary, reportExport } from "./reportExport";
+
+test("warning distinguishes missing pages from blocked and unconfirmed links", () => {
+  const links = ["restricted","unconfirmed","restricted","missing","redirect","unchecked"]
+    .map((link_status,i) => ({id:"S" + i, link_status}));
+  expect(accessSummary(links)).toBe("2 restricted · 1 missing · 3 unconfirmed");
+  expect(accessSummary(links.slice(0,1))).toBe("1 restricted");
+});
+
+test("explain uncited and removed claims without hiding the review record", () => {
+  const feedback = "Claim C1 lacks direct causal support from S1.";
+  const result = reportExport("A finding.", {review_status:"revision_limit_reached",
+    critic_feedback:feedback, quality:{omitted_claim_count:2,
+      verification:[{uncited:true,verdict:"unchecked"}]}});
+  expect(result.summary).toContain("2 claims were removed");
+  expect(result.summary).toContain("One claim has no citation");
+  expect(result.summary).toContain("cause and effect");
+  expect(result.summary).not.toContain("C1");
+  expect(result.incomplete).toBe(true);
+  expect(result.markdown).toContain(feedback);
+});
 
 test("incomplete legacy reports cannot be exported as reviewed", () => {
   const result = reportExport("# Ozone\n## Chemistry\nFinding [S1](https://source.test)\n## Effects\n## Synthesis",

@@ -1,11 +1,11 @@
-"""Bounded reachability checks for HTTPS citations. Never follow redirects or read bodies."""
+"""Bounded HTTPS citation checks. Validate each hop and never consume page bodies."""
 
 import ipaddress
 import socket
 import ssl
 from concurrent.futures import ThreadPoolExecutor, wait
 from http.client import HTTPException, HTTPSConnection
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from app.tools.evidence import public_link
 
@@ -14,6 +14,10 @@ _context = ssl.create_default_context()
 
 
 def probe(url):
+    return _probe(url, redirects_left=2)
+
+
+def _probe(url, *, redirects_left):
     if not public_link(url) or len(url) > 2048:
         return "unchecked"
     try:
@@ -39,11 +43,20 @@ def probe(url):
             with socket.create_connection(addresses[0][4], timeout=2) as sock:
                 connection.sock = _context.wrap_socket(sock, server_hostname=host)
                 path = (parts.path or "/") + ("?" + parts.query if parts.query else "")
+                # Some publishers reject a one-byte Range request or no user
+                # agent. Request the normal resource and close after its headers.
                 connection.request(
-                    "GET", path, headers={"Range": "bytes=0-0", "Connection": "close"}
+                    "GET",
+                    path,
+                    headers={
+                        "User-Agent": "AgenticResearchAssistant/1.0 (citation availability check)",
+                        "Accept": "text/html, application/pdf, */*;q=0.5",
+                        "Connection": "close",
+                    },
                 )
                 with connection.getresponse() as response:
                     status = response.status
+                    location = response.getheader("Location")
         finally:
             connection.close()
     except (HTTPException, OSError, ValueError, UnicodeError):
@@ -53,6 +66,20 @@ def probe(url):
     if status in (401, 403, 429):
         return "restricted"
     if 300 <= status < 400:
+        if (
+            status in (301, 302, 303, 307, 308)
+            and redirects_left
+            and isinstance(location, str)
+            and location.strip()
+        ):
+            try:
+                target = urljoin(url, location)
+            except ValueError:
+                return "redirect"
+            if target != url:
+                # Re-enter all URL, port, DNS and public address checks.
+                result = _probe(target, redirects_left=redirects_left - 1)
+                return "redirect" if result == "unchecked" else result
         return "redirect"
     return "reachable" if 200 <= status < 300 else "unconfirmed"
 

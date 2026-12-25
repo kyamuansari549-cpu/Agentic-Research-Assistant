@@ -13,7 +13,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from app.agents import critic, planner
+from app.agents import critic, planner, writer
 from app.config import settings
 from app.main import app
 from app.tools import gap_finder, plagiarism_checker
@@ -95,6 +95,9 @@ def test_workspace(user, providers, monkeypatch, tmp_path):
                 page.screenshot(path=str(Path(os.environ["UI_CAPTURES"]) / (name + ".png")))
 
         snapshot("workspace")
+        writer.call_llm.return_value = writer.call_llm.return_value.replace(
+            "## Findings", "## Comparison of solar panel conversion efficiency under laboratory conditions"
+        )
         critic.call_llm.return_value = "VERDICT: REVISE\nFEEDBACK: Missing independent replication."
         original = planner.call_llm.return_value
 
@@ -123,6 +126,20 @@ def test_workspace(user, providers, monkeypatch, tmp_path):
         page.wait_for_selector(".review-warning")
         assert planner.call_llm.call_count == 1
         expect(page.locator(".review-warning")).to_contain_text("Missing independent replication")
+        for width in (320, 360, 390):
+            page.set_viewport_size({"width": width, "height": 780})
+            heading = page.locator(".report-toc .toc-pill").last
+            expect(heading).to_contain_text("laboratory conditions")
+            page.wait_for_function("""() => {
+                const el = document.querySelector(".report-toc .toc-pill:last-child");
+                const rect = el.getBoundingClientRect();
+                return rect.left >= 0 && rect.right <= innerWidth &&
+                    el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+            }""")
+            heading.scroll_into_view_if_needed()
+            snapshot(f"report-{width}")
+            check_dock()
+        page.set_viewport_size({"width": 1360, "height": 830})
         expect(page.locator(".markdown-body a")).to_have_attribute(
             "href", "https://example.test/study"
         )

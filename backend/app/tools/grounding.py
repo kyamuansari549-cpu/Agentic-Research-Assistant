@@ -57,6 +57,10 @@ def metric_mismatch(text, passages):
 LAYER = re.compile(r"ozone[- ]layer|stratospheric ozone|ozone (?:depletion|loss|hole)", re.IGNORECASE)
 SURFACE = re.compile(r"(?:ground[- ]level|surface|tropospheric) ozone|photochemical smog", re.IGNORECASE)
 AEROSOL = re.compile(r"\baerosols?\b", re.IGNORECASE)
+DOMINANCE = re.compile(
+    r"\b(?:primarily responsible|mainly responsible|dominant (?:cause|driver)|"
+    r"(?:primary|main|leading|largest) (?:cause|driver|contributor))\b", re.IGNORECASE
+)
 IMPACT = re.compile(r"\b(?:deplet|destroy|destruct|reduc|damag|affect|thinn|destabiliz)\w*\b", re.IGNORECASE)
 DISTINCTION = re.compile(
     r"\b(?:not|never|no|cannot|unlike|distinct|instead|whereas|different|separate|contrast)\b", re.IGNORECASE
@@ -84,6 +88,12 @@ def scope_issue(text, cited, sources):
     """A failure requires correction. Success still needs independent review."""
     if issue := ozone_scope(text, cited):
         return issue
+    if DOMINANCE.search(text) and not DISTINCTION.search(text) and not any(
+        re.search(r"\b(?:dominant|primar(?:y|ily)|main(?:ly)?|leading|largest|most|majority)\b",
+                  s["passage"], re.IGNORECASE)
+        for s in cited
+    ):
+        return "needs direct support for ranking a cause. Explain its contribution without ranking it."
     if not RISKY.search(text) and not COST.search(text):
         return ""
     passages = [s["passage"] for s in cited]

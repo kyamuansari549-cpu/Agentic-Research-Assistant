@@ -20,7 +20,7 @@ def evidence_summary(quality, evidence):
             {
                 "id": cid,
                 "publishers": sorted(hosts - {""}),
-                "verdict": check.get("verdict", "unchecked"),
+                "verdict": check.get("verdict", "unchecked") if check.get("attempted", True) else "unchecked",
                 "potential_conflicts": len(binding["conflicts"]),
                 "uncited": not binding["sources"],
             }

@@ -10,7 +10,9 @@ export function EvidenceOverview({rows = []}:{rows?: Review[]}) {
     <strong>Independent evidence checks</strong>
     <div>{(Object.keys(labels) as Verdict[]).map(v =>
       <span key={v} data-result={v}><b>{count(v)}</b> {labels[v]}</span>)}</div>
-    <small>Automated comparisons can miss errors. Open a claim below to compare its sources.</small>
+    <small>{count("unchecked") > 0 && "A citation alone does not confirm a claim. "}
+      {count("unclear") > 0 && "An inconclusive check could not establish agreement or disagreement. "}
+      Open a claim below to compare its sources.</small>
   </section>;
 }
 
