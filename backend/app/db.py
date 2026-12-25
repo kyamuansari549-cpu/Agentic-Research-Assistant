@@ -189,11 +189,13 @@ def insert_report(cur, report_id, user_id, query, report_markdown, chart_path, m
     )
 
 
-def list_reports(user_id: str, before="", search="") -> list[dict]:
+def list_reports(user_id: str, before="", search="", starred=False) -> list[dict]:
     filters = ["user_id=?"]
     args = [user_id]
+    if starred:
+        filters.append("starred=1")
     if search:
-        filters.append("lower(query) LIKE lower(?) ESCAPE '!'")
+        filters.append("lower(query || ' ' || title || ' ' || folder || ' ' || tags) LIKE lower(?) ESCAPE '!'")
         args.append("%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%")
     if before:
         timestamp, _, key = before.partition(":")
@@ -201,7 +203,7 @@ def list_reports(user_id: str, before="", search="") -> list[dict]:
         args.extend([float(timestamp), float(timestamp), key])
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(sql("SELECT id, query, created_at FROM reports WHERE " + " AND ".join(filters)
+        cur.execute(sql("SELECT id, query, created_at, title, folder, tags, starred FROM reports WHERE " + " AND ".join(filters)
                         + " ORDER BY created_at DESC, id DESC LIMIT 50"), args)
         return [_row(r) for r in cur.fetchall()]
 

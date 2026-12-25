@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { LibraryEditor } from "./LibraryEditor";
 import { fetchReports, deleteReport } from "../api";
 
 function TrashIcon() {
@@ -42,6 +43,7 @@ export default function HistorySidebar({ onSelect, refreshKey, activeId, onNavig
   const [deletingId, setDeletingId] = useState(null);
   const [open, setOpen] = useState(true);
 
+  const [starred, setStarred] = useState(false);
   const [search, setSearch] = useState("");
   const [cursor, setCursor] = useState("");
   const [retry, setRetry] = useState(0);
@@ -53,7 +55,7 @@ export default function HistorySidebar({ onSelect, refreshKey, activeId, onNavig
     setStatus("loading");
     if (!cursor) setReports([]);
     const timer = setTimeout(() => {
-      fetchReports(search, cursor).then(rows => {
+      fetchReports(search, cursor, starred).then(rows => {
         if (!current) return;
         setReports(prev => cursor ? [...prev, ...rows] : rows);
         setMore(rows.length === 50);
@@ -61,7 +63,7 @@ export default function HistorySidebar({ onSelect, refreshKey, activeId, onNavig
       }).catch(() => { if (current) setStatus("error"); });
     }, search ? 250 : 0);
     return () => { current = false; clearTimeout(timer); };
-  }, [search, cursor, refreshKey, retry]);
+  }, [search, cursor, refreshKey, retry, starred]);
 
   async function handleDelete(e, reportId) {
     // Stop the click from bubbling up to the parent history-item
@@ -101,8 +103,9 @@ export default function HistorySidebar({ onSelect, refreshKey, activeId, onNavig
       <div className="history-scroll">
         <input type="search" aria-label="Search reports" placeholder="Search reports" maxLength={300}
           className="history-filter" value={search} onChange={e => { setSearch(e.target.value); setCursor(""); }} />
+        <label className="history-empty"><input type="checkbox" checked={starred} onChange={e => {setStarred(e.target.checked);setCursor("");}} /> Favourites only</label>
         {reports.length === 0 && status === "ready" ? (
-          <p className="history-empty">{search ? "No matching reports." : "No reports yet — run a query to see it here."}</p>
+          <p className="history-empty">{search || starred ? "No matching reports." : "No reports yet — run a query to see it here."}</p>
         ) : (
           <ul className="history-list">
             {reports.map((r) => (
@@ -112,8 +115,9 @@ export default function HistorySidebar({ onSelect, refreshKey, activeId, onNavig
                   onClick={() => handleSelect(r.id)}
                   title={r.query}
                 >
-                  <span className="history-query">{r.query}</span>
+                  <span className="history-query">{r.starred ? "★ " : ""}{r.folder && r.folder + " / "}{r.title || r.query}</span>
                 </button>
+                <LibraryEditor row={r} reload={() => { setCursor(""); setRetry(n => n + 1); }} />
                 <button
                   className="history-delete-btn"
                   onClick={(e) => handleDelete(e, r.id)}

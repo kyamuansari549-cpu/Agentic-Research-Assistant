@@ -141,3 +141,17 @@ mark {background:#eac35655;color:inherit;}
 .claim-review textarea {display:block; width:100%; min-height:6rem; padding:10px; background:transparent; color:inherit; font:inherit; border:1px solid currentColor; border-radius:8px}
 .claim-review small {display:block; margin:8px 0}
 .history-filter {width: 96%; margin: 4px 2% 10px; padding: 8px; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 8px;}
+.verification, .verification-detail, .compare-report {
+  margin: 1rem 0; padding: 1rem; border: 1px solid var(--border);
+  border-radius: 12px; font-size: .9rem; line-height: 1.55; overflow-wrap: anywhere;
+}
+.verification > div {display:flex; flex-wrap:wrap; gap: .5rem 1rem; margin: .6rem 0}
+.verification b {font-size: 1.15rem; color: var(--accent-strong)}
+[data-result="contradicted"] {text-decoration: underline wavy; text-underline-offset:4px}
+.compare-report select {max-width:100%; display:block; padding:.4rem; margin-top:.4rem}
+.organise {color:inherit; background:transparent; border:0; cursor:pointer}
+.library-editor {background:var(--bg-3); color:var(--text); border:1px solid var(--border); padding:24px; border-radius:14px; width:min(92vw,380px); margin:auto}
+.library-editor::backdrop {background:#0008}
+.library-editor form {display:grid; gap:1rem}
+.library-editor input:not([type=checkbox]) {display:block; width:100%; padding:.5rem; margin-top:.25rem}
+.library-editor button {padding:.5rem 1rem; margin-right:8px; cursor:pointer}

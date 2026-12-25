@@ -7,18 +7,23 @@ from fastapi import APIRouter, Depends, HTTPException
 from app import db
 from app.auth import get_current_user
 from app.rate_limit import limit_user
-from app.schemas import FollowUpRequest, FollowUpResponse, ReportNotes
+from app.schemas import FollowUpRequest, FollowUpResponse, LibraryEntry, ReportNotes
 from app.tools.follow_up import answer_follow_up
 
 router = APIRouter()
 
 
 @router.get("/api/reports")
-def get_reports(user: dict = Depends(get_current_user), before: str = "", search: str = ""):
+def get_reports(
+    user: dict = Depends(get_current_user),
+    before: str = "",
+    search: str = "",
+    starred: bool = False,
+):
     if len(search) > 300 or len(before) > 100:
         raise HTTPException(422, "History filter too long")
     try:
-        return db.list_reports(user["id"], before, search.strip())
+        return db.list_reports(user["id"], before, search.strip(), starred)
     except ValueError:
         raise HTTPException(422, "Invalid history cursor") from None
 
@@ -93,3 +98,25 @@ def delete_report(report_id: str, user: dict = Depends(get_current_user)):
     if not deleted:
         raise HTTPException(status_code=404, detail="Report not found")
     return {"deleted": True}
+
+
+@router.put("/api/reports/{report_id}/library")
+def organise_report(report_id: str, req: LibraryEntry, user: dict = Depends(get_current_user)):
+    limit_user(user["id"], "library", max_requests=60)
+    with db.get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            db.sql("""UPDATE reports SET title=?, folder=?, tags=?, starred=?
+                              WHERE id=? AND user_id=?"""),
+            (
+                req.title.strip(),
+                req.folder.strip(),
+                req.tags.strip(),
+                int(req.starred),
+                report_id,
+                user["id"],
+            ),
+        )
+        if not cur.rowcount:
+            raise HTTPException(404, "Report not found")
+    return {"saved": True}

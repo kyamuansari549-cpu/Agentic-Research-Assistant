@@ -171,3 +171,10 @@ class ReportNote(BaseModel):
 
 class ReportNotes(BaseModel):
     notes: list[ReportNote] = Field(max_length=40)
+
+
+class LibraryEntry(BaseModel):
+    title: str = Field("", max_length=140)
+    folder: str = Field("", max_length=60)
+    tags: str = Field("", max_length=200)
+    starred: bool = False

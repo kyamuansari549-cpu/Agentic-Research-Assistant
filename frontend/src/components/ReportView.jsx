@@ -1,3 +1,5 @@
+import { EvidenceOverview, ClaimReview } from "./EvidenceReview";
+import { references } from "../references";
 import { saveNotes } from "../api";
 import { useMemo, useState, useRef, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
@@ -163,6 +165,9 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
           <button onClick={() => setFocus(!focus)}>{focus ? "Exit focus" : "Focus"}</button>
           <button onClick={copyReport}>Copy</button>
           <a download="research-report.md" href={"data:text/markdown;charset=utf-8," + encodeURIComponent(report)}>Markdown</a>
+          {cited.length > 0 && ["bib","ris"].map(format => <a key={format} download={"sources." + format}
+            href={"data:text/plain;charset=utf-8," + encodeURIComponent(references(evidence,cited,format))}>
+            {format === "bib" ? "BibTeX" : "RIS"}</a>)}
           <button onClick={() => window.print()}>Print / PDF</button>
         </div>}
       </div>
@@ -177,11 +182,14 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
           {status === "revision_limit_reached" && <small>Revision limit reached</small>}
         </div>
       )}
+      <EvidenceOverview rows={quality?.verification} />
       {quality?.claim_bindings?.length > 0 && <details className="claim-map">
         <summary>Inspect claims and cited excerpts · {quality.claim_bindings.length}</summary>
         <p>Closest matching sentences are navigation aids. Check full passages for context.</p>
         {quality.claim_bindings.map(c => <details key={c.claim_id}>
           <summary>{c.claim_id} · {c.text}</summary>
+          <ClaimReview row={quality.verification?.find(r => r.id === c.claim_id)}
+            check={quality.independent_checks?.find(r => r.claim_id === c.claim_id)} />
           <div className="evidence-pair">
             <div><strong>Cited evidence</strong>
               {c.sources.map((s, i) => <blockquote key={i}><button className="copy-btn" onClick={() => openSource(s.id)}>Open {s.id}</button> {s.excerpt}
@@ -297,6 +305,7 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
       {usage && <div className="run-usage">
         {usage.seconds}s · {usage.calls} model calls
         {usage.tokens != null && <> · {usage.tokens.toLocaleString()} tokens</>}
+        {usage.reserved_usd != null && <> · Reserved ceiling ${usage.reserved_usd.toFixed(5)}</>}
         {usage.estimated_usd != null && <> · Estimated model cost ${usage.estimated_usd.toFixed(5)}</>}
       </div>}
     </div>

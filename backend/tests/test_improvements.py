@@ -79,3 +79,15 @@ def test_compare_ownership(user):
     with pytest.raises(HTTPException) as error:
         report_follow_up("a", FollowUpRequest(question="compare", compare_id="b"), user[0])
     assert error.value.status_code == 404
+
+
+def test_library(user):
+    from app.reports import organise_report
+    from app.schemas import LibraryEntry
+
+    uid = user[0]["id"]
+    with db.get_conn() as conn:
+        db.insert_report(conn.cursor(), "a", uid, "question", "answer", None, {})
+    organise_report("a", LibraryEntry(title="Draft", folder="Solar", starred=True), user[0])
+    assert db.list_reports(uid, search="solar", starred=True)[0]["query"] == "question"
+    assert not db.list_reports("other", starred=True)

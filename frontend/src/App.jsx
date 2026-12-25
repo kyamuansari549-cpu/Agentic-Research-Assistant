@@ -5,7 +5,10 @@ import Composer from "./components/Composer.jsx";
 import AgentTimeline from "./components/AgentTimeline.jsx";
 import ReportView from "./components/ReportView.jsx";
 import HistorySidebar from "./components/HistorySidebar.jsx";
-import ToolsPanel from "./components/ToolsPanel.jsx";
+import { lazy, Suspense } from "react";
+import { useTheme } from "./hooks/useTheme";
+import { CompareReport } from "./components/CompareReport";
+const ToolsPanel = lazy(() => import("./components/ToolsPanel.jsx"));
 import ReactMarkdown from "react-markdown";
 import { startResearch, streamResearch, cancelResearch, fetchMe, loginUrl, fetchReport, askFollowUp } from "./api";
 
@@ -206,7 +209,8 @@ function Workspace({ reset }) {
   const [activeReportId, setActiveReportId] = useState(null);
   const [followUps, setFollowUps] = useState([]); // [{role, content}]
   const [followUpLoading, setFollowUpLoading] = useState(false);
-  const [theme, setTheme] = useState(() => localStorage.getItem("ra-theme") || "dark");
+  const { isLight, toggleTheme } = useTheme();
+  const [compareId, setCompareId] = useState("");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef(null);
   const closeStreamRef = useRef(null);
@@ -218,15 +222,7 @@ function Workspace({ reset }) {
     pane.scrollTop = followUps.length ? pane.scrollHeight : 0;
   }, [followUps, submittedQuery]);
 
-  /* Dark / light theme: attribute on <html> + a short cross-fade window */
-  useEffect(() => {
-    const root = document.documentElement;
-    root.dataset.theme = theme;
-    localStorage.setItem("ra-theme", theme);
-    root.classList.add("theming");
-    const t = setTimeout(() => root.classList.remove("theming"), 340);
-    return () => clearTimeout(t);
-  }, [theme]);
+
 
   /* Account popover: close on outside tap or Escape */
   useEffect(() => {
@@ -314,7 +310,7 @@ function Workspace({ reset }) {
     setHasStarted(false);
     clearError();
     setActiveReportId(null);
-    setFollowUps([]);
+    setFollowUps([]); setCompareId("");
     setActivePage("research");
     setOptions(DEFAULTS);
     setSidebarOpen(false);
@@ -374,7 +370,7 @@ function Workspace({ reset }) {
     const started = Date.now();
     setStarted(started);
     clearError(); setIsRunning(true); setHasStarted(true);
-    setActivityOpen(false); setActiveReportId(null); setFollowUps([]);
+    setActivityOpen(false); setActiveReportId(null); setFollowUps([]); setCompareId("");
     try {
       const jobId = await startResearch(question, options);
       if (run !== generation.current) {
@@ -429,7 +425,7 @@ function Workspace({ reset }) {
     setQuery("");
     setFollowUpLoading(true);
     try {
-      const answer = await askFollowUp(activeReportId, question, history);
+      const answer = await askFollowUp(activeReportId, question, history, compareId);
       if (run !== generation.current) return;
       setFollowUps((prev) => [...prev, { role: "assistant", content: answer }]);
     } catch (err) {
@@ -449,7 +445,7 @@ function Workspace({ reset }) {
     setFollowUpLoading(false); setIsRunning(false);
     clearError(); setSteps([]); setHasStarted(true);
     setActiveReportId(reportId);
-    setFollowUps([]);
+    setFollowUps([]); setCompareId("");
     setActivePage("research");
     try {
       const r = await fetchReport(reportId);
@@ -470,9 +466,6 @@ function Workspace({ reset }) {
     );
   }
 
-
-  const isLight = theme === "light";
-  const toggleTheme = () => setTheme((t) => (t === "dark" ? "light" : "dark"));
 
   return (
     <MotionConfig reducedMotion="user">
@@ -715,6 +708,8 @@ function Workspace({ reset }) {
                   </Rise>
                 )}
 
+                {report && activeReportId && <CompareReport key={activeReportId} reportId={activeReportId}
+                  value={compareId} select={id => { setCompareId(id); setFollowUps([]); }} />}
                 {followUps.length > 0 && (
                   <Rise className="convo-block" delay={0.12}>
                     <div className="eyebrow">Follow-up</div>
@@ -781,7 +776,7 @@ function Workspace({ reset }) {
               <h1 className="tool-page-title">{TOOL_META[activePage].title}</h1>
               <p className="tool-page-subtitle">{TOOL_META[activePage].subtitle}</p>
             </Rise>
-            {user ? <ToolsPanel activeTool={activePage} pendingPdf={pendingPdf} setPendingPdf={setPendingPdf} />
+            {user ? <Suspense fallback={<p role="status">Loading tools…</p>}><ToolsPanel activeTool={activePage} pendingPdf={pendingPdf} setPendingPdf={setPendingPdf} /></Suspense>
               : <section className="guest-tool">
                 <BrandMark size={42}/>
                 <h2>{activePage === "pdf-chat" ? "Ask your document a question" : "Start with your own text"}</h2>

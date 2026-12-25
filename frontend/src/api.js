@@ -30,8 +30,8 @@ export async function fetchMe() {
   }
 }
 
-export async function fetchReports(search = "", before = "") {
-  const params = new URLSearchParams({ search, before });
+export async function fetchReports(search = "", before = "", starred = false) {
+  const params = new URLSearchParams({ search, before, starred });
   const res = await fetch(`${API_BASE}/api/reports?${params}`, { headers: authHeaders() });
   if (!res.ok) throw new Error("Failed to load history");
   return res.json();
@@ -54,11 +54,11 @@ export async function deleteReport(reportId) {
   return res.json();
 }
 
-export async function askFollowUp(reportId, question, history) {
+export async function askFollowUp(reportId, question, history, compareId) {
   const res = await fetch(`${API_BASE}/api/reports/${reportId}/follow-up`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
-    body: JSON.stringify({ question, history: history.slice(-10) }),
+    body: JSON.stringify({ question, history: history.slice(-10), compare_id: compareId || null }),
   });
   if (res.status === 401) throw new Error("UNAUTHENTICATED");
   if (!res.ok) {
@@ -268,4 +268,12 @@ export async function saveNotes(reportId, notes) {
     body: JSON.stringify({ notes }),
   });
   if (!res.ok) throw new Error("Could not save notes. Retry or sign in again.");
+}
+
+export async function organiseReport(id, fields) {
+  const response = await fetch(`${API_BASE}/api/reports/${encodeURIComponent(id)}/library`, {
+    method: "PUT", headers: { ...authHeaders(), "Content-Type": "application/json" },
+    body: JSON.stringify(fields),
+  });
+  if (!response.ok) throw new Error("Could not save changes.");
 }
