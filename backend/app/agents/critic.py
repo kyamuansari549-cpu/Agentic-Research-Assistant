@@ -9,15 +9,20 @@ from contextvars import copy_context
 from app.config import settings
 from app.tools.corroboration import crosscheck, recovery_queries
 from app.tools.evidence import extract_claims, source_block
+from app.tools.grounding import LAYER
 from app.tools.llm import call_llm
 from app.tools.review import direct_definition, numbered
+from app.tools.verification import check_causal_claims
 
 SYSTEM_PROMPT = """Compare every claim against the specific passages cited beside it.
 Accept faithful paraphrases without verbatim quotes. Explain exactly what is
 missing when rejecting a passage. Allow brief distinctions between related concepts
 when they clarify the question. Require direct comparative evidence for relative
 impact, rankings or causal magnitude. Use SEARCH with a concrete query if essential
-support is absent, otherwise remove unsupported tangents. Check names, numbers, units, concept distinctions, omitted research angles,
+support is absent, otherwise remove unsupported tangents. Reject empty sections and missing core parts of the user question. Use SEARCH for a
+material evidence gap and supply a targeted query. Do not demand extra sections for tangents.
+Never infer that a process in one layer of the atmosphere has the same effect in another.
+Check names, numbers, units, concept distinctions, omitted research angles,
 conflicting uncited evidence, and whether conclusions exceed the evidence.
 For each material claim check that the cited excerpt supports its population,
 comparator, time period, price assumptions and measured endpoints. A partial charge
@@ -140,6 +145,7 @@ def critic_node(state):
                     edit_lines=sorted({locations[k] for i in issues for k in re.findall(r"\bC\d+\b", i)
                                        if k in locations}), critic_feedback=" ".join(issues))
     checks = []
+    causal = []
     review_key = ""
     result = ""
     verdict = None
@@ -177,6 +183,17 @@ def critic_node(state):
         claims = extract_claims(state["draft_report"])
         locations = {c["claim_id"]: c["line"] for c in claims}
         source_ids = {item["id"] for item in evidence}
+        # Surface air quality alone cannot answer a question about layer depletion.
+        if (LAYER.search(state["query"]) and re.search(r"pollut|emission", state["query"], re.IGNORECASE)
+                and not any(
+                    not c.get("is_heading") and c["source_ids"]
+                    and re.search(r"stratospher|ozone[- ]layer|ozone depletion|ozone hole|"
+                                  r"chlorine|bromine|halons?|CFCs?|chlorofluorocarbon", c["text"], re.IGNORECASE)
+                    for c in claims)):
+            search = True
+            missing.insert(0, "Ozone layer depletion mechanisms and emissions scientific assessment")
+            issues.append("Explain the effect on the stratospheric ozone layer with direct evidence.")
+            edit_lines.add(0)
         prompt = (
             f"Question\n{state['query']}\nResearch angles\n"
             f"{json.dumps(state.get('research_angles') or [])}\n"
@@ -190,7 +207,10 @@ def critic_node(state):
         review_key = hashlib.sha256(prompt.encode()).hexdigest()
         cached = state.get("approved_review") or {}
         reuse = state.get("verification_queries") and cached.get("key") == review_key
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pair_review = None
+            if not issues and state.get("options", {}).get("mode") != "quick":
+                pair_review = pool.submit(copy_context().run, check_causal_claims, claims, evidence)
             future = pool.submit(copy_context().run, crosscheck, state)
             try:
                 result = (cached["response"] if reuse else
@@ -199,6 +219,14 @@ def critic_node(state):
                 result = ""
                 issues.append("The reviewer service was unavailable; draft is unapproved.")
             checks = future.result()
+            if pair_review:
+                causal = pair_review.result()
+                for item in causal:
+                    if item["verdict"] == "unsupported":
+                        cid, sid = item["claim_id"], item["source"]
+                        issues.append(f"Claim {cid} lacks direct causal support from [{sid}]. "
+                                      "Narrow it to what the passage says or remove it.")
+                        edit_lines.add(locations[cid])
         parsed = _parse_critic(result)
         if not parsed:
             issues.append("The reviewer did not return a clear verdict.")
@@ -266,7 +294,17 @@ def critic_node(state):
     if mode == "quick" and search and int(state.get("search_rounds") or 0) == 0:
         limit = max(limit, 1)
     approved = verdict == "APPROVE" and not issues and not insufficient and not search
-    if approved and any(c["verdict"] == "unclear" for c in checks):
+    omitted = (state.get("quality") or {}).get("sections", {}).get("omitted", [])
+    unconfirmed = [f"{r['claim_id']}/{r['source']}" for r in causal
+                   if r["verdict"] in ("unclear", "unchecked")]
+    if approved and (unconfirmed or omitted):
+        approved = False
+        status = "verification_incomplete"
+        if unconfirmed:
+            issues.append("Unconfirmed causal citations: " + ", ".join(unconfirmed))
+        if omitted:
+            issues.append("Missing sections: " + ", ".join(omitted))
+    elif approved and any(c["verdict"] == "unclear" for c in checks):
         approved = False
         status = "verification_incomplete"
         unverified = ", ".join(c["claim_id"] for c in checks if c["verdict"] == "unclear")
@@ -299,6 +337,7 @@ def critic_node(state):
         "quality": {
             **(state.get("quality") or {}),
             "independent_checks": checks,
+            "causal_checks": causal,
             "review_actions": actions,
             "coverage": coverage.get("overall_coverage"),
             "missing_angles": list(dict.fromkeys(missing)),

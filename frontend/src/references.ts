@@ -1,9 +1,9 @@
-type Source = {id:string; title:string; url:string; authors?:string[]; year?:number|string};
+type Source = {id:string; link_status?:string; title:string; url:string; authors?:string[]; year?:number|string};
 const field = (value:string) => value.replace(/[{}\\\r\n]/g, " ").trim();
 const bib = (text:string) => field(text).replace(/([&%$#_])/g, "\\$1");
 
 export function references(sources:Source[], cited:string[], format:"ris"|"bib") {
-  return sources.filter(s => cited.includes(s.id)).map(s => {
+  return sources.filter(s => cited.includes(s.id) && s.link_status !== "missing").map(s => {
     const authors = s.authors || [];
     if (format === "ris") return ["TY  - GEN", "TI  - " + field(s.title),
       ...authors.map(a => "AU  - " + field(a)), ...(s.year ? ["PY  - " + field(String(s.year))] : []),

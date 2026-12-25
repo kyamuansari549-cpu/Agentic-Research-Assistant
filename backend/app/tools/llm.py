@@ -238,6 +238,8 @@ def _call_cloudflare_once(system_prompt, user_prompt, temperature, max_tokens):
     if tracker:
         usage = data.get("usage") or {}
         tracker.record("cloudflare", usage.get("prompt_tokens"), usage.get("completion_tokens"))
+    if data["choices"][0].get("finish_reason") in ("length", "max_tokens"):
+        raise _TransientLLMError("cloudflare", "truncated response", category="truncated")
     return answer
 
 

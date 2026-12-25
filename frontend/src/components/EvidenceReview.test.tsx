@@ -15,3 +15,9 @@ test("only cited sources exported", () => {
   expect(references(sources, ["S1"], "ris")).toContain("TI  - Solar & Wind");
   expect(references(sources, ["S1"], "bib")).toContain("Solar \\& Wind");
 });
+
+test("confirmed missing pages are excluded from bibliography exports", () => {
+  const missing = [{id:"S1", title:"Removed", url:"https://example.test/missing", link_status:"missing"}];
+  expect(references(missing, ["S1"], "bib")).toBe("");
+  expect(references(missing, ["S1"], "ris")).toBe("");
+});

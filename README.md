@@ -158,3 +158,11 @@ the harness only and do not measure real model quality. Live benchmarking is
 disabled unless explicitly requested with `--live` and `ARA_BENCHMARK_LIVE=1`.
 See `docs/ROOT_CAUSE_ANALYSIS.md` and `docs/CODEX_HANDOFF.md`.
 
+
+## Report integrity checks
+
+Deep and Academic runs can make one extra completion request if the draft contains empty headings, including after edits. They also check up to 12 causal claim and citation pairs per review in a separate model call. A positive decision requires an exact excerpt. A missing verdict, unavailable verifier or excess pair prevents approval. This is a model-assisted check of cited text. It does not establish scientific truth or independent replication. Quick mode skips those extra model calls.
+
+The backend checks eligible HTTPS citations with a bounded request from the server, without following redirects. This sends the cited path and query to its publisher. A 404 or 410 triggers correction or a draft warning. Rate limits, access restrictions, redirects and timeouts are shown separately because they do not prove a page is missing. An accessible page may still be inaccurate or irrelevant.
+
+Markdown downloads and copied text include review feedback and missing sections. Reopening a legacy report can identify blank headings locally. Run a fresh search for new evidence, link checks and model review. Existing saved reports are not rewritten.

@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from app.tools.grounding import scope_issue
+from app.tools.sections import empty_sections
 
 CITATION = re.compile(r"\[S(\d+)\]", re.IGNORECASE)
 CITATION_GROUP = re.compile(r"\[\s*S(\d+)(?:\s*[,;]\s*S(\d+))*\s*\]", re.IGNORECASE)
@@ -150,7 +151,7 @@ def eligible_for_research(record):
     title, _, url = _record_text(record)
     host = _domain(url).rstrip(".")
     social = ("linkedin.com", "facebook.com", "instagram.com", "tiktok.com",
-              "twitter.com", "x.com", "reddit.com", "medium.com", "blogspot.com")
+              "substack.com", "twitter.com", "x.com", "reddit.com", "medium.com", "blogspot.com")
     return not (any(host == s or host.endswith("." + s) for s in social)
                 or re.search(r"/(?:opinion|op-eds?|blogs?|sponsored|advertorial|press-releases-paid)(?:/|$)", urlsplit(url).path, re.IGNORECASE)
                 or re.match(r"^(?:opinion|op-ed|sponsored|advertorial|paid content)\s*[:|]", title, re.IGNORECASE))
@@ -165,6 +166,8 @@ def _authority(domain: str, record: dict) -> float:
         return 0.9
     if record.get("doi") or record.get("arxiv_id") or record.get("venue"):
         return 0.75
+    if domain.endswith((".github.io", ".substack.com", ".wordpress.com")):
+        return 0.15
     return 0.55 if domain.endswith(".org") else 0.35
 
 
@@ -762,6 +765,9 @@ def check_draft(draft, evidence, *, heading_only=False):
         return f"[{key}]"
 
     draft = CITATION.sub(validate, draft).strip()
+    if not heading_only:
+        for line, title in empty_sections(draft).items():
+            problems.append(f"Empty section on line {line}: {title[:120]}.")
     factual_claims = 0
     seen_claims = set()
     prior = []
@@ -827,6 +833,9 @@ def check_draft(draft, evidence, *, heading_only=False):
         if not ids:
             problems.append(f"Claim {claim['claim_id']} needs an inline source ID.")
             continue
+        for sid in ids:
+            if registry[sid].get("link_status") == "missing":
+                problems.append(f"Claim {cid} cites a missing page [{sid}]. Replace the source or omit the claim.")
         problem = scope_issue(text, [registry[key] for key in ids], registry.values())
         if problem:
             problems.append(f"Claim {cid} {problem}")
@@ -864,11 +873,15 @@ def check_draft(draft, evidence, *, heading_only=False):
 
 
 def render_citations(text, evidence):
-    registry = {source["id"]: source["url"] for source in evidence or []}
+    registry = {source["id"]: source for source in evidence or []}
 
     def replace(match):
         key = f"S{int(match[1])}"
-        return f"[{key}]({registry[key]})" if key in registry else "(source unavailable)"
+        if key not in registry:
+            return "(source unavailable)"
+        if registry[key].get("link_status") == "missing":
+            return f"[{key}] (page unavailable)"
+        return f"[{key}]({registry[key]['url']})"
 
     return CITATION.sub(replace, normalize_citations(text))
 

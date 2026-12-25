@@ -6,6 +6,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock
+from urllib.parse import unquote
 
 import pytest
 import uvicorn
@@ -125,6 +126,11 @@ def test_workspace(user, providers, monkeypatch, tmp_path):
         expect(page.locator(".markdown-body a")).to_have_attribute(
             "href", "https://example.test/study"
         )
+        expect(page.locator(".source-access summary")).to_contain_text("1 unconfirmed")
+        download = page.get_by_role("link", name="Markdown", exact=True).get_attribute("href")
+        exported = unquote(download.split(",", 1)[1])
+        assert "Draft · needs review" in exported and "Missing independent replication" in exported
+        assert "S1 · Link not checked" in exported
         page.locator(".sources summary").click()
         expect(page.locator(".sources details p")).to_contain_text("22%")
         page.locator(".claim-map > summary").click()

@@ -25,6 +25,10 @@ os.environ.update(
 @pytest.fixture(autouse=True)
 def database(tmp_path, monkeypatch):
     from app import db, rate_limit
+    from app.tools import link_check
+
+    # No outbound citation requests for fixture URLs.
+    monkeypatch.setattr(link_check, "probe", lambda url: "unchecked")
 
     rate_limit._reset()
     monkeypatch.setattr(db, "_DB_PATH", str(tmp_path / "test.db"))

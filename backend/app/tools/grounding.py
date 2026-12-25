@@ -54,8 +54,36 @@ def metric_mismatch(text, passages):
     return ambiguous
 
 
+LAYER = re.compile(r"ozone[- ]layer|stratospheric ozone|ozone (?:depletion|loss|hole)", re.IGNORECASE)
+SURFACE = re.compile(r"(?:ground[- ]level|surface|tropospheric) ozone|photochemical smog", re.IGNORECASE)
+AEROSOL = re.compile(r"\baerosols?\b", re.IGNORECASE)
+IMPACT = re.compile(r"\b(?:deplet|destroy|destruct|reduc|damag|affect|thinn|destabiliz)\w*\b", re.IGNORECASE)
+DISTINCTION = re.compile(
+    r"\b(?:not|never|no|cannot|unlike|distinct|instead|whereas|different|separate|contrast)\b", re.IGNORECASE
+)
+
+
+def ozone_scope(text, cited):
+    if not LAYER.search(text) or not IMPACT.search(text) or DISTINCTION.search(text):
+        return ""
+    for marker, description in ((SURFACE, "surface ozone formation"), (AEROSOL, "aerosol effects")):
+        if not marker.search(text):
+            continue
+        if not any(
+            marker.search(sentence) and LAYER.search(sentence) and IMPACT.search(sentence)
+            and not DISTINCTION.search(sentence)
+            for source in cited
+            for sentence in re.split(r"(?<=[.!?])\s+", source["passage"])
+        ):
+            return (f"links {description} to stratospheric ozone depletion without a direct "
+                    "mechanism in a cited sentence. Separate the processes or remove the link.")
+    return ""
+
+
 def scope_issue(text, cited, sources):
     """A failure requires correction. Success still needs independent review."""
+    if issue := ozone_scope(text, cited):
+        return issue
     if not RISKY.search(text) and not COST.search(text):
         return ""
     passages = [s["passage"] for s in cited]

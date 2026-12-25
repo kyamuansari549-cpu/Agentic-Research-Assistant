@@ -17,6 +17,7 @@ from app.tools.evidence import (
     score_record,
     select_evidence,
 )
+from app.tools.grounding import LAYER
 from app.tools.paper_search import filter_relevant_papers, search_papers
 from app.tools.web_search import web_search
 
@@ -141,6 +142,11 @@ def researcher_node(state: AgentState) -> dict:
     if verify and not revision:
         web_queries.append(query[:180] + " " + " ".join(institutions[:1]) + " scientific assessment " +
                            " OR ".join("site:" + d for d in trusted[:3]))
+    if verify and not revision and LAYER.search(query):
+        web_queries.append(
+            "stratospheric ozone layer depletion chlorine bromine UV effects recovery "
+            "Montreal Protocol assessment site:noaa.gov OR site:unep.org OR site:wmo.int"
+        )
     papers = [] if scope == "web" else state.get("papers")
     # Papers-only critic SEARCH must retrieve again; ordinary revision with
     # existing papers does not repeat the same paper query.

@@ -32,6 +32,7 @@ def context(report, question, evidence):
 
 
 def answer_follow_up(report_markdown, question, history, evidence=None):
+    evidence = [s for s in evidence or [] if s.get("link_status") != "missing"]
     if not evidence:
         return UNSUPPORTED
     excerpts, sources = context(report_markdown, question, evidence)

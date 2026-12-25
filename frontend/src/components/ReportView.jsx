@@ -1,3 +1,4 @@
+import { linkLabels, reportExport } from "../reportExport";
 import { EvidenceOverview, ClaimReview } from "./EvidenceReview";
 import { references } from "../references";
 import { saveNotes } from "../api";
@@ -74,7 +75,7 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
   }
   async function copyReport() {
     try {
-      await navigator.clipboard.writeText(report);
+      await navigator.clipboard.writeText(exported.markdown);
       setMessage("Report copied");
     } catch { setMessage("Copy unavailable. Select the report text to copy it."); }
   }
@@ -133,8 +134,9 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
       return <Tag id={slug}>{children}</Tag>;
     };
   const { review_status: status, critic_feedback: feedback, evidence = [], cited = [], usage, retrieval_metrics: metrics, coverage, quality } = metadata;
-  const matched = status === "source_matched";
-  const approved = status === "approved";
+  const exported = useMemo(() => reportExport(report, metadata), [report, metadata]);
+  const matched = status === "source_matched" && !exported.incomplete;
+  const approved = status === "approved" && !exported.incomplete;
   const pending = quality?.repair?.pending?.length || 0;
   function openSource(id) {
     const node = document.getElementById("passage-" + id);
@@ -164,8 +166,8 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
         {!sample && <div className="reader-actions no-print">
           <button onClick={() => setFocus(!focus)}>{focus ? "Exit focus" : "Focus"}</button>
           <button onClick={copyReport}>Copy</button>
-          <a download="research-report.md" href={"data:text/markdown;charset=utf-8," + encodeURIComponent(report)}>Markdown</a>
-          {cited.length > 0 && ["bib","ris"].map(format => <a key={format} download={"sources." + format}
+          <a download="research-report.md" href={"data:text/markdown;charset=utf-8," + encodeURIComponent(exported.markdown)}>Markdown</a>
+          {evidence.some(s => cited.includes(s.id) && s.link_status !== "missing") && ["bib","ris"].map(format => <a key={format} download={"sources." + format}
             href={"data:text/plain;charset=utf-8," + encodeURIComponent(references(evidence,cited,format))}>
             {format === "bib" ? "BibTeX" : "RIS"}</a>)}
           <button onClick={() => window.print()}>Print / PDF</button>
@@ -175,13 +177,19 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
       {message && <p role="status">{message}</p>}
       {!approved && !matched && !sample && (
         <div className="review-warning" role="status">
-          <strong>{status === "insufficient_evidence" ? "Insufficient evidence" : status ? "Needs review" : "Review status unavailable"}</strong>
+          <strong>{exported.incomplete ? "Incomplete draft" : status === "insufficient_evidence" ? "Insufficient evidence" : status ? "Needs review" : "Review status unavailable"}</strong>
           {pending > 0 && <strong> · {pending} unresolved edits of {quality.repair.requested.length}</strong>}
           {pending > 0 && <ul>{quality.repair.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
-          <p>{feedback || "This report predates saved review results. Check its sources before relying on it."}</p>
+          {exported.omitted.length > 0 && <p>Missing sections · {exported.omitted.join(", ")}. Run a new search for the missing evidence.</p>}
+          {feedback ? <p>{feedback}</p> : !status && <p>This report predates saved review results. Check its sources before relying on it.</p>}
           {status === "revision_limit_reached" && <small>Revision limit reached</small>}
         </div>
       )}
+      {exported.links.length > 0 && <details className="source-access" open={exported.incomplete || undefined}>
+        <summary>Source access · {exported.links.length} unconfirmed or missing</summary>
+        <p>These checks measure page availability at generation time. A restricted page may still open in your browser.</p>
+        {exported.links.map(s => <p key={s.id}><button className="copy-btn" onClick={() => openSource(s.id)}>{s.id}</button> {linkLabels[s.link_status]}</p>)}
+      </details>}
       <EvidenceOverview rows={quality?.verification} />
       {quality?.claim_bindings?.length > 0 && <details className="claim-map">
         <summary>Inspect claims and cited excerpts · {quality.claim_bindings.length}</summary>
@@ -190,6 +198,9 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
           <summary>{c.claim_id} · {c.text}</summary>
           <ClaimReview row={quality.verification?.find(r => r.id === c.claim_id)}
             check={quality.independent_checks?.find(r => r.claim_id === c.claim_id)} />
+          {quality.causal_checks?.filter(r => r.claim_id === c.claim_id).map(r =>
+            <p key={r.source}>Causal claim · {r.source} · {r.verdict === "supported" ? "Model found a supporting quote" :
+              r.verdict === "unsupported" ? "Direct support missing" : "Unconfirmed"}</p>)}
           <div className="evidence-pair">
             <div><strong>Cited evidence</strong>
               {c.sources.map((s, i) => <blockquote key={i}><button className="copy-btn" onClick={() => openSource(s.id)}>Open {s.id}</button> {s.excerpt}
@@ -298,7 +309,8 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
         {evidence.map(s => <details id={"passage-" + s.id} key={s.id}>
           <summary><span>{s.id}</span> {s.title} {cited.includes(s.id) && <small> · cited</small>}</summary>
           <p>{s.passage}</p>
-          {!sample && <a href={s.url} target="_blank" rel="noopener noreferrer">Open source ↗</a>}
+          {s.link_status && <small>{linkLabels[s.link_status]} · </small>}
+          {!sample && s.link_status !== "missing" && <a href={s.url} target="_blank" rel="noopener noreferrer">Open source ↗</a>}
           {s.pdf_url && <a href={s.pdf_url} target="_blank" rel="noopener noreferrer">Open PDF ↗</a>}
         </details>)}
       </section>}

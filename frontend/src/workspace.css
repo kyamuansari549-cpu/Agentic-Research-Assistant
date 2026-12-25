@@ -155,3 +155,6 @@ mark {background:#eac35655;color:inherit;}
 .library-editor form {display:grid; gap:1rem}
 .library-editor input:not([type=checkbox]) {display:block; width:100%; padding:.5rem; margin-top:.25rem}
 .library-editor button {padding:.5rem 1rem; margin-right:8px; cursor:pointer}
+.source-access { margin: 12px 0; color: var(--text-2); font-size: .9rem; line-height: 1.5; }
+.source-access summary { color: var(--accent-strong); cursor: pointer; }
+.source-access p { margin: .5rem 0; }
