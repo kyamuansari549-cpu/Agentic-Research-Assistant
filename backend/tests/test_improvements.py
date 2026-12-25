@@ -91,3 +91,55 @@ def test_library(user):
     organise_report("a", LibraryEntry(title="Draft", folder="Solar", starred=True), user[0])
     assert db.list_reports(uid, search="solar", starred=True)[0]["query"] == "question"
     assert not db.list_reports("other", starred=True)
+
+
+def test_dashboard():
+    from evaluation.dashboard import dashboard
+
+    result = dashboard(
+        [dict(provider="<demo>", task="critic", seconds=2, correct=False, answer="private")]
+    )
+    assert "&lt;demo&gt;" in result and "0/1" in result and "private" not in result
+    assert "Mock benchmark" in dashboard({"rows": []})
+
+
+def test_field_study():
+    from evaluation.field_study import bank, score
+
+    assert len({q["question"] for q in bank()}) == 100
+    record = dict(
+        id="T01Q1",
+        completed=True,
+        approved=True,
+        material_error=None,
+        supported=3,
+        unsupported=1,
+        uncertain=1,
+        seconds=10,
+        usd=None,
+    )
+    result = score([record])
+    assert result["support_rate"] == 0.75
+    assert result["incorrect_approval_rate"] is None and result["mean_usd"] is None
+    with pytest.raises(ValueError):
+        score([record, record])
+
+
+def test_second_report_reassigns_source_ids(user, monkeypatch):
+    from app import reports
+    from app.schemas import FollowUpRequest
+
+    with db.get_conn() as conn:
+        for key in ("first", "second"):
+            evidence = [{"id": "S1", "title": key, "passage": key, "url": f"https://{key}.example"}]
+            db.insert_report(
+                conn.cursor(), key, user[0]["id"], "q", "a", None, {"evidence": evidence}
+            )
+
+    def compare(report, question, history, evidence):
+        assert [(s["id"], s["passage"]) for s in evidence] == [("S1", "first"), ("S2", "second")]
+        return "ok"
+
+    monkeypatch.setattr(reports, "answer_follow_up", compare)
+    req = FollowUpRequest(question="Compare", compare_id="second")
+    assert reports.report_follow_up("first", req, user[0]).answer == "ok"

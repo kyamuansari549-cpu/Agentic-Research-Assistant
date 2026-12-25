@@ -8,6 +8,16 @@ Open **Deep research** below the question to change modes. Quick checks a single
 
 Use **View sample report** to try the reader before signing in. The sample uses illustrative data. In a saved report, click a citation to inspect its passage, select text to save a highlight and note, or choose Focus for uninterrupted reading. Highlights and notes are stored with the report in your account.
 
+## Working with saved reports
+
+Use the three-dot menu beside a report to rename it, add a folder or tags, or mark it as a favourite. Search matches the original question and these labels. History loads in pages of 50. The report preserves the question used for research.
+
+Open the claim list to compare cited text with available independent checks. A domain count is only a hint about source diversity. An unchecked claim has no independent verdict. Download cited sources in BibTeX or RIS from the report toolbar.
+
+Follow-ups retrieve saved passages and ask a separate model call to check each citation against a verbatim quote. This may use the same provider. If evidence is missing or verification fails, the reader declines to answer. Older reports without saved passages need a fresh research run. Choose **Compare with another report** to include evidence from one of your latest 50 reports. Changing the comparison clears the visible follow-up thread.
+
+See [operations and evaluation](docs/OPERATIONS.md) for Docker Compose, database upgrades, cost controls, browser tests and the evaluation dashboard.
+
 ## How a report is built
 
 ```mermaid
