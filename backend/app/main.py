@@ -1,7 +1,6 @@
 """Research jobs, saved reports and document tools."""
 
 import asyncio
-import json
 import os
 from contextlib import asynccontextmanager
 
@@ -10,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import db, jobs
+from app import db, jobs, reports
 from app.auth import get_current_user
 from app.auth import router as auth_router
 from app.config import settings
@@ -20,8 +19,6 @@ from app.schemas import (
     AIDetectResponse,
     AISignal,
     ExtractTextResponse,
-    FollowUpRequest,
-    FollowUpResponse,
     ParaphraseRequest,
     ParaphraseResponse,
     PDFChatRequest,
@@ -29,7 +26,6 @@ from app.schemas import (
     PDFUploadResponse,
     PlagiarismRequest,
     PlagiarismResponse,
-    ReportNotes,
     ResearchGap,
     ResearchGapRequest,
     ResearchGapResponse,
@@ -41,7 +37,6 @@ from app.schemas import (
 )
 from app.tools.ai_detector import detect_ai_content
 from app.tools.extract import IMAGE_TYPES, extract_image_text, extract_pdf_text
-from app.tools.follow_up import answer_follow_up
 from app.tools.gap_finder import chat_with_pdf, find_research_gaps
 from app.tools.paraphraser import paraphrase
 from app.tools.pdf_parser import delete_pdf_session, get_pdf_session, parse_pdf, store_pdf_session
@@ -59,6 +54,8 @@ async def lifespan(app):
         for worker in workers:
             worker.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
+        if db.USE_POSTGRES:
+            await asyncio.to_thread(db.pool.dispose)
 
 
 _docs_enabled = settings.enable_api_docs
@@ -123,6 +120,7 @@ def _limit_text(value: str, max_chars: int, field: str) -> str:
 
 
 app.include_router(auth_router)
+app.include_router(reports.router)
 
 
 @app.post("/api/research", response_model=ResearchJobResponse)
@@ -160,71 +158,6 @@ async def stream_research(job_id: str, user: dict = Depends(get_current_user)):
 @app.delete("/api/research/{job_id}")
 def cancel_research(job_id: str, user: dict = Depends(get_current_user)):
     return {"cancelled": jobs.cancel(job_id, user["id"])}
-
-
-@app.get("/api/reports")
-def get_reports(user: dict = Depends(get_current_user)):
-    return db.list_reports(user["id"])
-
-
-@app.get("/api/reports/{report_id}")
-def get_report(report_id: str, user: dict = Depends(get_current_user)):
-    report = db.get_report(user["id"], report_id)
-    if not report:
-        raise HTTPException(status_code=404, detail="Report not found")
-    return report
-
-
-@app.post("/api/reports/{report_id}/follow-up", response_model=FollowUpResponse)
-def report_follow_up(report_id: str, req: FollowUpRequest, user: dict = Depends(get_current_user)):
-    """Answer a follow-up question grounded only in a saved report."""
-    if not req.question.strip():
-        raise HTTPException(status_code=400, detail="Question cannot be empty")
-    _limit_text(req.question, MAX_QUESTION_CHARS, "Question")
-    limit_user(user["id"], "follow-up", max_requests=30)
-    report = db.get_report(user["id"], report_id)
-    if not report:
-        raise HTTPException(status_code=404, detail="Report not found")
-    history = [turn.model_dump() for turn in req.history[-10:]]
-    try:
-        answer = answer_follow_up(report["report_markdown"], req.question, history)
-    except RuntimeError as e:
-        raise HTTPException(status_code=503, detail=str(e))
-    return FollowUpResponse(answer=answer)
-
-
-@app.put("/api/reports/{report_id}/notes")
-def update_notes(report_id: str, req: ReportNotes, user: dict = Depends(get_current_user)):
-    limit_user(user["id"], "notes", max_requests=60)
-    report = db.get_report(user["id"], report_id)
-    if not report:
-        raise HTTPException(404, "Report not found")
-    metadata = report["metadata"]
-    from app import report_cache
-    previously_flagged = any(n["note"].endswith("] Flagged") for n in metadata.get("notes", []))
-    metadata["notes"] = req.model_dump()["notes"]
-    new_flag = not previously_flagged and any(n["note"].endswith("] Flagged") for n in metadata["notes"])
-    with db.get_conn() as conn:
-        cur = conn.cursor()
-        cur.execute(db.sql("UPDATE reports SET metadata=? WHERE id=? AND user_id=?"),
-                    (json.dumps(metadata), report_id, user["id"]))
-        if not cur.rowcount:
-            raise HTTPException(404, "Report not found")
-        if new_flag and metadata.get("cache_version"):
-            rule = report_cache.policy(report["query"], metadata["options"])
-            if rule:
-                with report_cache.optional(cur):
-                    cur.execute(db.sql("""UPDATE report_cache SET flags=flags+1
-                        WHERE cache_key=? AND generated=?"""), (rule[0], metadata["original_generated_at"]))
-    return {"saved": True}
-
-
-@app.delete("/api/reports/{report_id}")
-def delete_report(report_id: str, user: dict = Depends(get_current_user)):
-    deleted = db.delete_report(user["id"], report_id)
-    if not deleted:
-        raise HTTPException(status_code=404, detail="Report not found")
-    return {"deleted": True}
 
 
 @app.get("/api/health")

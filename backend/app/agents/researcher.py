@@ -17,6 +17,7 @@ from app.tools.evidence import (
     score_record,
     select_evidence,
 )
+from app.tools.grounding import LAYER
 from app.tools.paper_search import filter_relevant_papers, search_papers
 from app.tools.web_search import web_search
 
@@ -82,7 +83,10 @@ def _merge_previous(previous, new_evidence, query, angles, entities, limit, cite
         scored = score_record(item, query, angles, entities)
         if scored["score"] >= 0.08 and not scored["dictionary_like"]:
             ranked.append((scored["score"], item))
-    for score, source in sorted(ranked, key=lambda pair: -pair[0]):
+    # Apply the same authority bonus used in initial evidence selection.
+    for score, source in sorted(
+        ranked, key=lambda pair: pair[0] + 0.1 * pair[1].get("authority_score", 0), reverse=True
+    ):
         if len(merged) >= limit:
             break
         url = canonical_url(source["url"])
@@ -134,11 +138,23 @@ def researcher_node(state: AgentState) -> dict:
 
     institutions = [name for name in plan.get("institutions", [])
                     if re.fullmatch(r"[\w &.-]{2,70}", name)]
-    verify = mode in {"deep", "academic"} and scope != "papers" and bool(
+    verify = mode in {"deep", "academic"} and bool(
         institutions or domains(query) or re.search(r"science|biology|chemistry|physics|environment|energy|medical|economic",
                                     str(plan.get("domain", "")), re.IGNORECASE))
     trusted = domains(query)
-    if verify and not revision:
+    verify_web = verify and scope != "papers" and not revision
+    if verify_web and LAYER.search(query):
+        # Separate the chemical pathway from assessments of outcomes while
+        # keeping the same total number of searches.
+        web_queries.append(
+            "stratospheric ozone layer depletion ultraviolet light chlorine bromine "
+            "CFCs halons catalytic reactions site:epa.gov OR site:noaa.gov"
+        )
+        web_queries.append(
+            "stratospheric ozone layer depletion UV effects recovery "
+            "Montreal Protocol assessment site:noaa.gov OR site:unep.org OR site:wmo.int"
+        )
+    elif verify_web:
         web_queries.append(query[:180] + " " + " ".join(institutions[:1]) + " scientific assessment " +
                            " OR ".join("site:" + d for d in trusted[:3]))
     papers = [] if scope == "web" else state.get("papers")
@@ -157,7 +173,7 @@ def researcher_node(state: AgentState) -> dict:
     records: list[dict] = []
     with ThreadPoolExecutor(max_workers=6) as pool:
         independent = None
-        if verify and not revision:
+        if verify_web:
             independent = pool.submit(copy_context().run, _safe_search,
                 query[:220] + " mechanisms evidence uncertainty " +
                 (" OR ".join("site:" + d for d in trusted) or "site:edu OR site:gov"),

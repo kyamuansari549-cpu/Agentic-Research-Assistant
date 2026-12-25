@@ -427,6 +427,7 @@ def run_live(cases, providers, *, paired=False):
             if paired:
                 row["writer"] = author or name
             row["seconds"] = usage.summary()["seconds"]
+            row["estimated_usd"] = usage.summary()["estimated_usd"] if "answer" in row else None
             row["tokens"] = usage.summary()["tokens"] if "answer" in row else None
             rows.append(row)
     return rows

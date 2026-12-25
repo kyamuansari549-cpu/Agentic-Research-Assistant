@@ -52,6 +52,7 @@ class Settings(BaseSettings):
         "How does music affect concentration while studying?": 168,
         "What makes a building energy efficient?": 720,
     })
+    db_pool_size: int = Field(5, ge=1, le=50)
     shared_state: bool = False
     max_run_usd: float | None = Field(None, gt=0, allow_inf_nan=False)
     # Upper bounds per attempted request, including hidden tokens and provider fees.

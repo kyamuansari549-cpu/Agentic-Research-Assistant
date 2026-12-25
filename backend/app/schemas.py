@@ -23,6 +23,7 @@ class FollowUpTurn(BaseModel):
 
 
 class FollowUpRequest(BaseModel):
+    compare_id: str | None = Field(None, max_length=64)
     question: str
     history: list[FollowUpTurn] = Field(default_factory=list, max_length=10)
 
@@ -171,3 +172,10 @@ class ReportNote(BaseModel):
 
 class ReportNotes(BaseModel):
     notes: list[ReportNote] = Field(max_length=40)
+
+
+class LibraryEntry(BaseModel):
+    title: str = Field("", max_length=140)
+    folder: str = Field("", max_length=60)
+    tags: str = Field("", max_length=200)
+    starred: bool = False

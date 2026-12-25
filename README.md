@@ -8,6 +8,16 @@ Open **Deep research** below the question to change modes. Quick checks a single
 
 Use **View sample report** to try the reader before signing in. The sample uses illustrative data. In a saved report, click a citation to inspect its passage, select text to save a highlight and note, or choose Focus for uninterrupted reading. Highlights and notes are stored with the report in your account.
 
+## Working with saved reports
+
+Use the three-dot menu beside a report to rename it, add a folder or tags, or mark it as a favourite. Search matches the original question and these labels. History loads in pages of 50. The report preserves the question used for research.
+
+Open the claim list to compare cited text with available independent checks. A domain count is only a hint about source diversity. An unchecked claim has no independent verdict. Download cited sources in BibTeX or RIS from the report toolbar.
+
+Follow-ups retrieve saved passages and ask a separate model call to check each citation against a verbatim quote. This may use the same provider. If evidence is missing or verification fails, the reader declines to answer. Older reports without saved passages need a fresh research run. Choose **Compare with another report** to include evidence from one of your latest 50 reports. Changing the comparison clears the visible follow-up thread.
+
+See [operations and evaluation](docs/OPERATIONS.md) for Docker Compose, database upgrades, cost controls, browser tests and the evaluation dashboard.
+
 ## How a report is built
 
 ```mermaid
@@ -148,3 +158,15 @@ the harness only and do not measure real model quality. Live benchmarking is
 disabled unless explicitly requested with `--live` and `ARA_BENCHMARK_LIVE=1`.
 See `docs/ROOT_CAUSE_ANALYSIS.md` and `docs/CODEX_HANDOFF.md`.
 
+
+## Report integrity checks
+
+Deep and Academic runs can make one extra completion request if the draft contains empty headings, including after edits. They also check up to 12 causal claim and citation pairs per review in a separate model call. A positive decision requires an exact excerpt. A missing verdict, unavailable verifier or excess pair prevents approval. This is a model-assisted check of cited text. It does not establish scientific truth or independent replication. Quick mode skips those extra model calls.
+
+The editor separates ordinary prose into individual sentences before assigning line numbers. It retries rejected edits once, then can remove individual unsupported statements while keeping adjacent cited findings. A final check also withholds uncited body claims and rejected causal statements when revisions are unavailable. Automatic removals appear in the review summary and prevent approval. If all findings are withheld, the report explains that the evidence was insufficient.
+
+For eligible Deep and Academic questions, a different model provider can compare up to 12 cited claims with up to 12 passages in one batch per review. Causal, quantitative and other higher-risk claims go first. A paper cited elsewhere in the report can support a different claim. The verifier excludes the publishers cited for that claim and matching DOIs, then checks the returned quote against the comparison passage. A copied excerpt cannot corroborate itself. Publisher domains are an approximation of independence. Papers-only searches stay within the paper collection. The reader distinguishes claims without a comparison from inconclusive comparisons.
+
+The backend requests eligible HTTPS citations and closes the connection after reading the headers. It follows up to two redirects, rechecking the destination and public address at each hop. This sends the relevant path and query to each destination. A 404 or 410 triggers correction or a draft warning. Rate limits, access restrictions, unresolved redirects and timeouts do not prove a page is missing. An accessible page may still be inaccurate or irrelevant.
+
+Markdown downloads and copied text include review feedback and missing sections. Reopening a legacy report can identify blank headings locally. Run a fresh search for new evidence, link checks and model review. Existing saved reports are not rewritten.

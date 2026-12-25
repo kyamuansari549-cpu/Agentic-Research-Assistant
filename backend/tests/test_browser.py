@@ -6,13 +6,14 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock
+from urllib.parse import unquote
 
 import pytest
 import uvicorn
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from app.agents import critic, planner
+from app.agents import critic, planner, writer
 from app.config import settings
 from app.main import app
 from app.tools import gap_finder, plagiarism_checker
@@ -94,6 +95,9 @@ def test_workspace(user, providers, monkeypatch, tmp_path):
                 page.screenshot(path=str(Path(os.environ["UI_CAPTURES"]) / (name + ".png")))
 
         snapshot("workspace")
+        writer.call_llm.return_value = writer.call_llm.return_value.replace(
+            "## Findings", "## Comparison of solar panel conversion efficiency under laboratory conditions"
+        )
         critic.call_llm.return_value = "VERDICT: REVISE\nFEEDBACK: Missing independent replication."
         original = planner.call_llm.return_value
 
@@ -122,9 +126,28 @@ def test_workspace(user, providers, monkeypatch, tmp_path):
         page.wait_for_selector(".review-warning")
         assert planner.call_llm.call_count == 1
         expect(page.locator(".review-warning")).to_contain_text("Missing independent replication")
+        for width in (320, 360, 390):
+            page.set_viewport_size({"width": width, "height": 780})
+            heading = page.locator(".report-toc .toc-pill").last
+            expect(heading).to_contain_text("laboratory conditions")
+            page.wait_for_function("""() => {
+                const el = document.querySelector(".report-toc .toc-pill:last-child");
+                const rect = el.getBoundingClientRect();
+                return rect.left >= 0 && rect.right <= innerWidth &&
+                    el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+            }""")
+            heading.scroll_into_view_if_needed()
+            snapshot(f"report-{width}")
+            check_dock()
+        page.set_viewport_size({"width": 1360, "height": 830})
         expect(page.locator(".markdown-body a")).to_have_attribute(
             "href", "https://example.test/study"
         )
+        expect(page.locator(".source-access summary")).to_contain_text("1 unconfirmed")
+        download = page.get_by_role("link", name="Markdown", exact=True).get_attribute("href")
+        exported = unquote(download.split(",", 1)[1])
+        assert "Draft · needs review" in exported and "Missing independent replication" in exported
+        assert "S1 · Link not checked" in exported
         page.locator(".sources summary").click()
         expect(page.locator(".sources details p")).to_contain_text("22%")
         page.locator(".claim-map > summary").click()
@@ -159,6 +182,16 @@ def test_workspace(user, providers, monkeypatch, tmp_path):
         expect(page.locator(".followup-a")).to_contain_text("22%")
         page.locator(".new-chat-btn").click()
         page.wait_for_selector(".hero")
+        page.locator(".organise").first.click()
+        editor = page.locator(".library-editor[open]")
+        editor.get_by_label("Display name").fill("Panel comparison")
+        editor.get_by_label("Folder").fill("Photovoltaics")
+        editor.get_by_label("Favourite").check()
+        editor.get_by_role("button", name="Save", exact=True).click()
+        expect(page.locator(".history-query").first).to_contain_text("Panel comparison")
+        page.get_by_label("Search reports").fill("photovoltaics")
+        page.get_by_label("Favourites only").check()
+        expect(page.locator(".history-query").first).to_contain_text("Photovoltaics")
         page.locator(".history-item").first.click()
         expect(page.locator(".review-warning")).to_contain_text("Missing independent replication")
         expect(page.locator(".annotations")).to_contain_text("Check the comparison")

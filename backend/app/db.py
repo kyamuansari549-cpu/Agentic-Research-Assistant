@@ -12,20 +12,28 @@ from app.config import settings
 
 USE_POSTGRES = settings.database_url.startswith("postgresql://")
 if USE_POSTGRES:
-    import psycopg2
     import psycopg2.extras
+    from sqlalchemy import create_engine
+
+    pool = create_engine(
+        settings.database_url, pool_size=settings.db_pool_size, max_overflow=0,
+        pool_timeout=10, pool_pre_ping=True, pool_recycle=900,
+        connect_args={"connect_timeout": 10},
+    )
 
     @contextmanager
     def get_conn():
-        conn = psycopg2.connect(
-            settings.database_url,
-            cursor_factory=psycopg2.extras.RealDictCursor,
-            connect_timeout=10,
-        )
+        conn = pool.raw_connection()
+        raw = conn.driver_connection
+        raw.cursor_factory = psycopg2.extras.RealDictCursor
         try:
             yield conn
             conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
         finally:
+            raw.cursor_factory = None
             conn.close()
 
     def _row(r):
@@ -86,44 +94,31 @@ def ping_db() -> bool:
 
 
 def init_db():
-    with get_conn() as conn:
-        cur = conn.cursor()
-        cur.execute("""CREATE TABLE IF NOT EXISTS report_cache (
-            cache_key TEXT PRIMARY KEY, version TEXT NOT NULL, payload TEXT NOT NULL,
-            generated DOUBLE PRECISION NOT NULL, expires DOUBLE PRECISION NOT NULL,
-            hits INTEGER NOT NULL DEFAULT 0, accessed DOUBLE PRECISION NOT NULL,
-            invalidated DOUBLE PRECISION, flags INTEGER NOT NULL DEFAULT 0)""")
-        cur.execute("CREATE INDEX IF NOT EXISTS cache_expiry ON report_cache (expires)")
-        cur.execute("""CREATE TABLE IF NOT EXISTS report_cache_locks (
-            cache_key TEXT PRIMARY KEY, owner TEXT NOT NULL, deadline DOUBLE PRECISION NOT NULL)""")
-        cur.execute("""CREATE TABLE IF NOT EXISTS shared_buckets (
-            scope_key TEXT PRIMARY KEY, tokens DOUBLE PRECISION NOT NULL,
-            updated DOUBLE PRECISION NOT NULL, expires DOUBLE PRECISION NOT NULL)""")
-        cur.execute("""CREATE TABLE IF NOT EXISTS pdf_sessions (
-            sid TEXT PRIMARY KEY, user_id TEXT NOT NULL, filename TEXT NOT NULL,
-            content TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL)""")
-        cur.execute("CREATE INDEX IF NOT EXISTS bucket_expiry ON shared_buckets (expires)")
-        cur.execute("""CREATE TABLE IF NOT EXISTS users (
-            id TEXT PRIMARY KEY, google_sub TEXT UNIQUE NOT NULL, email TEXT NOT NULL,
-            name TEXT, picture TEXT, created_at DOUBLE PRECISION NOT NULL)""")
-        cur.execute("""CREATE TABLE IF NOT EXISTS reports (
-            id TEXT PRIMARY KEY, user_id TEXT NOT NULL, query TEXT NOT NULL,
-            report_markdown TEXT, chart_path TEXT, metadata TEXT,
-            created_at DOUBLE PRECISION NOT NULL)""")
-        if USE_POSTGRES:
-            cur.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS metadata TEXT")
-        elif "metadata" not in [r["name"] for r in cur.execute("PRAGMA table_info(reports)")]:
-            cur.execute("ALTER TABLE reports ADD COLUMN metadata TEXT")
-        cur.execute("""CREATE TABLE IF NOT EXISTS research_jobs (
-            id TEXT PRIMARY KEY, user_id TEXT NOT NULL, query TEXT NOT NULL, state TEXT NOT NULL,
-            owner TEXT, events TEXT NOT NULL, report_id TEXT,
-            updated DOUBLE PRECISION NOT NULL, created DOUBLE PRECISION NOT NULL)""")
-        if USE_POSTGRES:
-            cur.execute("ALTER TABLE research_jobs ADD COLUMN IF NOT EXISTS options TEXT")
-        elif "options" not in [r["name"] for r in cur.execute("PRAGMA table_info(research_jobs)")]:
-            cur.execute("ALTER TABLE research_jobs ADD COLUMN options TEXT")
-        cur.execute("CREATE INDEX IF NOT EXISTS by_job_state ON research_jobs (state, updated)")
-        cur.execute("CREATE INDEX IF NOT EXISTS by_report_user ON reports (user_id, created_at)")
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine
+
+    config = Config()
+    config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "migrations"))
+    engine = pool if USE_POSTGRES else create_engine("sqlite:///" + _DB_PATH)
+    try:
+        with engine.begin() as conn:
+            if USE_POSTGRES:
+                conn.exec_driver_sql("SELECT pg_advisory_xact_lock(460712)")
+            else:
+                conn.connection.driver_connection.row_factory = sqlite3.Row
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
+            config.attributes["connection"] = conn
+            command.upgrade(config, "head")
+    finally:
+        if not USE_POSTGRES:
+            engine.dispose()
+
+
+if __name__ == "__main__":
+    init_db()
 
 
 def upsert_user(google_sub: str, email: str, name: str, picture: str) -> dict:
@@ -194,21 +189,22 @@ def insert_report(cur, report_id, user_id, query, report_markdown, chart_path, m
     )
 
 
-def list_reports(user_id: str) -> list[dict]:
+def list_reports(user_id: str, before="", search="", starred=False) -> list[dict]:
+    filters = ["user_id=?"]
+    args = [user_id]
+    if starred:
+        filters.append("starred=1")
+    if search:
+        filters.append("lower(query || ' ' || title || ' ' || folder || ' ' || tags) LIKE lower(?) ESCAPE '!'")
+        args.append("%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%")
+    if before:
+        timestamp, _, key = before.partition(":")
+        filters.append("(created_at < ? OR (created_at = ? AND id < ?))")
+        args.extend([float(timestamp), float(timestamp), key])
     with get_conn() as conn:
         cur = conn.cursor()
-        if USE_POSTGRES:
-            cur.execute(
-                "SELECT id, query, created_at FROM reports "
-                "WHERE user_id = %s ORDER BY created_at DESC LIMIT 50",
-                (user_id,),
-            )
-        else:
-            cur.execute(
-                "SELECT id, query, created_at FROM reports "
-                "WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
-                (user_id,),
-            )
+        cur.execute(sql("SELECT id, query, created_at, title, folder, tags, starred FROM reports WHERE " + " AND ".join(filters)
+                        + " ORDER BY created_at DESC, id DESC LIMIT 50"), args)
         return [_row(r) for r in cur.fetchall()]
 
 

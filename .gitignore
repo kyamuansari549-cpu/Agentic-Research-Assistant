@@ -13,3 +13,5 @@ test.db
 *.db-shm
 .env.*
 !.env.example
+
+backend/evaluation/results/

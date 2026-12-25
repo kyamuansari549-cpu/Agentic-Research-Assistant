@@ -25,6 +25,10 @@ os.environ.update(
 @pytest.fixture(autouse=True)
 def database(tmp_path, monkeypatch):
     from app import db, rate_limit
+    from app.tools import link_check
+
+    # No outbound citation requests for fixture URLs.
+    monkeypatch.setattr(link_check, "probe", lambda url: "unchecked")
 
     rate_limit._reset()
     monkeypatch.setattr(db, "_DB_PATH", str(tmp_path / "test.db"))
@@ -68,5 +72,6 @@ def providers(monkeypatch):
         ),
     )
     monkeypatch.setattr(critic, "call_llm", Mock(return_value="VERDICT: APPROVE\nFEEDBACK: None"))
-    monkeypatch.setattr(follow_up, "call_llm", Mock(return_value="The second panel reached 22%."))
+    monkeypatch.setattr(follow_up, "call_llm", Mock(return_value="The second panel reached 22% [S1]."))
+    monkeypatch.setattr("app.tools.verification.call_llm", Mock(return_value='{"C1/S1":{"supported":true,"quote":"The two measured panels converted 18% and 22% of incoming light."}}'))
     return records
