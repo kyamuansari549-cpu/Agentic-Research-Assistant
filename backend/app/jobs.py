@@ -8,7 +8,8 @@ import uuid
 
 from fastapi import HTTPException
 
-from app import db, usage
+from app import db, report_cache, usage
+from app.config import settings
 from app.graph import research_graph
 
 log = logging.getLogger(__name__)
@@ -24,7 +25,7 @@ MESSAGES = {
 }
 
 
-def enqueue(user_id, query, options=None):
+def enqueue(user_id, query, options=None, *, force_refresh=False):
     job_id, now = uuid.uuid4().hex, time.time()
     with db.get_conn() as conn:
         cur = conn.cursor()
@@ -45,8 +46,12 @@ def enqueue(user_id, query, options=None):
         cur.execute(
             db.sql("""INSERT INTO research_jobs
             (id,user_id,query,state,events,created,updated,options) VALUES (?,?,?,'queued','[]',?,?,?)"""),
-            (job_id, user_id, query, now, now, json.dumps(options or {})),
+            (job_id, user_id, query, now, now, json.dumps(dict(options or {}, _refresh=True) if force_refresh else options or {})),
         )
+        rule = report_cache.policy(query, options or {})
+        if rule and not force_refresh:
+            with report_cache.optional(cur):
+                report_cache.deliver(cur, job_id, user_id, query, options, rule[0])
     return job_id
 
 
@@ -68,21 +73,26 @@ def cancel(job_id, user_id):
             WHERE id=? AND user_id=? AND state IN ('queued','running')"""),
             (time.time(), job_id, user_id),
         )
-        return cur.rowcount == 1
+        cancelled = cur.rowcount == 1
+        if cancelled and settings.report_cache_coalescing:
+            with report_cache.optional(cur):
+                cur.execute(db.sql("""DELETE FROM report_cache_locks WHERE owner IN
+                    (SELECT owner FROM research_jobs WHERE id=? AND user_id=?)"""), (job_id, user_id))
+        return cancelled
 
 
-def claim():
+def claim(*, worker_poll=False):
     now, owner = time.time(), uuid.uuid4().hex
-    available = "(state='queued' OR (state='running' AND updated < ?))"
+    available = "((state='queued' AND updated<=?) OR (state='running' AND updated < ?))"
     with db.get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
             db.sql(
-                "SELECT id,user_id,query,options FROM research_jobs WHERE "
+                "SELECT id,user_id,query,options,created FROM research_jobs WHERE "
                 + available
                 + " ORDER BY created LIMIT 1"
             ),
-            (now - LEASE_SECONDS,),
+            (now, now - LEASE_SECONDS),
         )
         row = cur.fetchone()
         if not row:
@@ -92,10 +102,31 @@ def claim():
                 "UPDATE research_jobs SET owner=?, updated=?, state='running', events='[]' "
                 "WHERE id=? AND " + available
             ),
-            (owner, now, row["id"], now - LEASE_SECONDS),
+            (owner, now, row["id"], now, now - LEASE_SECONDS),
         )
         if cur.rowcount == 1:
-            return dict(row, owner=owner)
+            job = dict(row, owner=owner)
+            options = json.loads(job["options"] or "{}")
+            refresh = options.pop("_refresh", False)
+            job["options"] = json.dumps(options)
+            rule = report_cache.policy(job["query"], options)
+            if rule:
+                with report_cache.optional(cur):
+                    if not refresh and report_cache.deliver(
+                        cur, job["id"], job["user_id"], job["query"], options, rule[0]
+                    ):
+                        return {} if worker_poll else None
+                    if settings.report_cache_coalescing and not refresh:
+                        if not report_cache.reserve(cur, rule[0], owner, LEASE_SECONDS):
+                            cur.execute(db.sql("""UPDATE research_jobs SET state='queued',owner=NULL,
+                                updated=? WHERE id=?"""), (now + 4, job["id"]))
+                            return {} if worker_poll else None
+                        # Another worker may have published while we waited for the lease.
+                        if report_cache.deliver(cur, job["id"], job["user_id"], job["query"], options, rule[0]):
+                            cur.execute(db.sql("DELETE FROM report_cache_locks WHERE owner=?"), (owner,))
+                            return {} if worker_poll else None
+                    job["cache_rule"] = rule
+            return job
 
 
 def save(job, events, state="running", result=None):
@@ -109,6 +140,16 @@ def save(job, events, state="running", result=None):
         )
         if cur.rowcount != 1:
             return False
+        if job.get("cache_rule"):
+            with report_cache.optional(cur):
+                if state == "running":
+                    cur.execute(db.sql("UPDATE report_cache_locks SET deadline=? WHERE owner=?"),
+                                (time.time() + LEASE_SECONDS, job["owner"]))
+                else:
+                    cur.execute(db.sql("DELETE FROM report_cache_locks WHERE owner=?"), (job["owner"],))
+            if result is not None and settings.report_cache_enabled:
+                with report_cache.optional(cur):
+                    report_cache.store(cur, *job["cache_rule"], result, job["created"])
         if result is not None:
             metadata = {k: v for k, v in result.items() if k not in ("chart_path", "final_report")}
             db.insert_report(
@@ -216,10 +257,10 @@ async def process(job):
 async def worker():
     while True:
         try:
-            job = await asyncio.to_thread(claim)
+            job = await asyncio.to_thread(claim, worker_poll=True)
             if job:
                 await process(job)
-            else:
+            elif job is None:
                 await asyncio.sleep(1.5)
         except Exception as exc:
             log.warning("Queue unavailable (%s)", type(exc).__name__)

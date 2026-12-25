@@ -131,7 +131,12 @@ def start_research(req: ResearchRequest, user: dict = Depends(get_current_user))
         raise HTTPException(400, "Query cannot be empty")
     _limit_text(req.query, MAX_QUERY_CHARS, "Query")
     limit_user(user["id"], "research", max_requests=10)
-    return ResearchJobResponse(job_id=jobs.enqueue(user["id"], req.query.strip(), req.model_dump(exclude={"query"})))
+    if req.force_refresh:
+        limit_user(user["id"], "research-refresh", max_requests=3)
+    options = req.model_dump(exclude={"query", "force_refresh"})
+    return ResearchJobResponse(job_id=jobs.enqueue(
+        user["id"], req.query.strip(), options, force_refresh=req.force_refresh
+    ))
 
 
 @app.get("/api/research/{job_id}/stream")
@@ -195,13 +200,22 @@ def update_notes(report_id: str, req: ReportNotes, user: dict = Depends(get_curr
     if not report:
         raise HTTPException(404, "Report not found")
     metadata = report["metadata"]
+    from app import report_cache
+    previously_flagged = any(n["note"].endswith("] Flagged") for n in metadata.get("notes", []))
     metadata["notes"] = req.model_dump()["notes"]
+    new_flag = not previously_flagged and any(n["note"].endswith("] Flagged") for n in metadata["notes"])
     with db.get_conn() as conn:
         cur = conn.cursor()
         cur.execute(db.sql("UPDATE reports SET metadata=? WHERE id=? AND user_id=?"),
                     (json.dumps(metadata), report_id, user["id"]))
         if not cur.rowcount:
             raise HTTPException(404, "Report not found")
+        if new_flag and metadata.get("cache_version"):
+            rule = report_cache.policy(report["query"], metadata["options"])
+            if rule:
+                with report_cache.optional(cur):
+                    cur.execute(db.sql("""UPDATE report_cache SET flags=flags+1
+                        WHERE cache_key=? AND generated=?"""), (rule[0], metadata["original_generated_at"]))
     return {"saved": True}
 
 

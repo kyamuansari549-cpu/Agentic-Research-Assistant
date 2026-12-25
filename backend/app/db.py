@@ -88,6 +88,14 @@ def ping_db() -> bool:
 def init_db():
     with get_conn() as conn:
         cur = conn.cursor()
+        cur.execute("""CREATE TABLE IF NOT EXISTS report_cache (
+            cache_key TEXT PRIMARY KEY, version TEXT NOT NULL, payload TEXT NOT NULL,
+            generated DOUBLE PRECISION NOT NULL, expires DOUBLE PRECISION NOT NULL,
+            hits INTEGER NOT NULL DEFAULT 0, accessed DOUBLE PRECISION NOT NULL,
+            invalidated DOUBLE PRECISION, flags INTEGER NOT NULL DEFAULT 0)""")
+        cur.execute("CREATE INDEX IF NOT EXISTS cache_expiry ON report_cache (expires)")
+        cur.execute("""CREATE TABLE IF NOT EXISTS report_cache_locks (
+            cache_key TEXT PRIMARY KEY, owner TEXT NOT NULL, deadline DOUBLE PRECISION NOT NULL)""")
         cur.execute("""CREATE TABLE IF NOT EXISTS shared_buckets (
             scope_key TEXT PRIMARY KEY, tokens DOUBLE PRECISION NOT NULL,
             updated DOUBLE PRECISION NOT NULL, expires DOUBLE PRECISION NOT NULL)""")
