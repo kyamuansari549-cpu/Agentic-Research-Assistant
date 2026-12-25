@@ -8,7 +8,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from app import db, report_cache, usage
+from app import db, report_cache, semantic_cache, usage
 from app.config import settings
 from app.graph import research_graph
 
@@ -27,6 +27,10 @@ MESSAGES = {
 
 def enqueue(user_id, query, options=None, *, force_refresh=False):
     job_id, now = uuid.uuid4().hex, time.time()
+    # Semantic candidate is resolved before opening the job transaction so
+    # the embedding network call never holds a DB write lock. Exact cache
+    # is still tried first below; this is only the fallback.
+    semantic_hit = None if force_refresh else semantic_cache.find_hit(query, options or {})
     with db.get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
@@ -49,9 +53,24 @@ def enqueue(user_id, query, options=None, *, force_refresh=False):
             (job_id, user_id, query, now, now, json.dumps(dict(options or {}, _refresh=True) if force_refresh else options or {})),
         )
         rule = report_cache.policy(query, options or {})
+        delivered = False
         if rule and not force_refresh:
             with report_cache.optional(cur):
-                report_cache.deliver(cur, job_id, user_id, query, options, rule[0])
+                delivered = report_cache.deliver(cur, job_id, user_id, query, options, rule[0])
+        if semantic_hit and not delivered and not force_refresh:
+            key, score, matched = semantic_hit
+            if settings.report_cache_semantic_shadow:
+                log.info(
+                    "Semantic cache shadow would-hit score=%.4f matched=%r query=%r",
+                    score, matched, query,
+                )
+            else:
+                with report_cache.optional(cur):
+                    if report_cache.deliver(cur, job_id, user_id, query, options, key):
+                        log.info(
+                            "Semantic cache hit score=%.4f matched=%r query=%r",
+                            score, matched, query,
+                        )
     return job_id
 
 
@@ -131,6 +150,13 @@ def claim(*, worker_poll=False):
 
 def save(job, events, state="running", result=None):
     report_id = uuid.uuid4().hex if result is not None else None
+    # Embedding is computed before the transaction for the same lock reason
+    # as in enqueue(); prepare_embedding returns None when semantic cache is
+    # off or the question is personal/time-relative.
+    options = json.loads(job.get("options") or "{}")
+    vector = (
+        semantic_cache.prepare_embedding(job["query"], options) if result is not None else None
+    )
     with db.get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
@@ -150,6 +176,17 @@ def save(job, events, state="running", result=None):
             if result is not None and settings.report_cache_enabled:
                 with report_cache.optional(cur):
                     report_cache.store(cur, *job["cache_rule"], result, job["created"])
+        if result is not None and vector:
+            exact_key = (
+                job["cache_rule"][0]
+                if job.get("cache_rule") and settings.report_cache_enabled
+                else None
+            )
+            with report_cache.optional(cur):
+                semantic_cache.store(
+                    cur, job["query"], options, result, job["created"], vector,
+                    exact_key=exact_key,
+                )
         if result is not None:
             metadata = {k: v for k, v in result.items() if k not in ("chart_path", "final_report")}
             db.insert_report(

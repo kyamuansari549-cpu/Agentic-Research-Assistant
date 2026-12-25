@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///data.db"
     report_cache_enabled: bool = False
     report_cache_coalescing: bool = False
+    # Phase 2 semantic cache: similar-question reuse. Shadow mode logs
+    # would-hits and always serves fresh; turn shadow off only after the
+    # logs show a near-zero wrong-hit rate.
+    report_cache_semantic: bool = False
+    report_cache_semantic_shadow: bool = True
+    report_cache_semantic_threshold: float = Field(0.92, ge=0.0, le=1.0)
+    report_cache_embedding_model: str = "@cf/baai/bge-small-en-v1.5"
     report_cache_version: str = Field("v1", min_length=1)
     report_cache_max_entries: int = Field(5000, ge=1)
     report_cache_public_questions: dict[str, int] = Field(default_factory=lambda: {
