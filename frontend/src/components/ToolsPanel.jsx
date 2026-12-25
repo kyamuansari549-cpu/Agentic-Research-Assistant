@@ -79,7 +79,8 @@ function UploadBar({ onText, disabled }) {
 // ─── 1. Paraphrase ─────────────────────────────────────────────────
 
 function Paraphrase() {
-  const [text, setText] = useState("");
+  const [text, updateText] = useState("");
+  function setText(value) { updateText(value); setResult(null); setErr(""); }
   const [style, setStyle] = useState("academic");
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -97,6 +98,7 @@ function Paraphrase() {
     <form onSubmit={run} className="tool-form">
       <label className="tool-label">Text to paraphrase</label>
       <UploadBar onText={setText} disabled={loading} />
+      <small className="tool-hint">{text.length.toLocaleString()} / 20,000 characters</small>
       <textarea className="tool-textarea" rows={7}
         placeholder="Paste or type your text here…"
         value={text} onChange={e => setText(e.target.value)} disabled={loading} />
@@ -106,13 +108,13 @@ function Paraphrase() {
         {["academic", "casual", "concise"].map(s => (
           <button key={s} type="button"
             className={`style-pill ${style === s ? "style-pill--active" : ""}`}
-            onClick={() => setStyle(s)} disabled={loading}>
+            onClick={() => { setStyle(s); setResult(null); setErr(""); }} disabled={loading}>
             {s.charAt(0).toUpperCase() + s.slice(1)}
           </button>
         ))}
       </div>
 
-      <button type="submit" className="primary-btn" disabled={loading || !text.trim()}>
+      <button type="submit" className="primary-btn" disabled={loading || !text.trim() || text.length > 20000}>
         {loading ? <><Spinner /> Paraphrasing…</> : "Paraphrase Text"}
       </button>
 
@@ -144,7 +146,8 @@ function Paraphrase() {
 // ─── 2. Plagiarism ─────────────────────────────────────────────────
 
 function Plagiarism() {
-  const [text, setText] = useState("");
+  const [text, updateText] = useState("");
+  function setText(value) { updateText(value); setResult(null); setErr(""); }
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
@@ -164,11 +167,13 @@ function Plagiarism() {
   return (
     <form onSubmit={run} className="tool-form">
       <label className="tool-label">Text to check</label>
+      <small className="tool-hint">Checks exact wording in up to six long sentences (40+ characters each). A low match risk cannot prove originality.</small>
       <UploadBar onText={setText} disabled={loading} />
+      <small className="tool-hint">{text.length.toLocaleString()} / 20,000 characters</small>
       <textarea className="tool-textarea" rows={8}
         placeholder="Paste the text you want to check…"
         value={text} onChange={e => setText(e.target.value)} disabled={loading} />
-      <button type="submit" className="primary-btn" disabled={loading || !text.trim()}>
+      <button type="submit" className="primary-btn" disabled={loading || !text.trim() || text.length > 20000}>
         {loading ? <><Spinner /> Analysing…</> : "Check for Plagiarism"}
       </button>
       <ErrMsg msg={err} />
@@ -218,13 +223,19 @@ function Plagiarism() {
 // ─── 3. Writing Style ───────────────────────────────────────────────
 
 function AIDetect() {
-  const [text, setText] = useState("");
+  const [text, updateText] = useState("");
+  function setText(value) { updateText(value); setResult(null); setErr(""); }
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
 
+  const words = text.match(/[a-zA-Z']+/g)?.length || 0;
+  const sentences = text.trim().split(/(?<=[.!?])\s+/).filter(Boolean).length;
+  const ready = words >= 60 && sentences >= 3 && text.length <= 20000;
+
   async function run(e) {
     e.preventDefault();
+    if (!ready) return;
     setLoading(true); setErr(""); setResult(null);
     try { setResult(await detectAIContent(text)); }
     catch (e) { setErr(e.message); }
@@ -235,10 +246,12 @@ function AIDetect() {
     <form onSubmit={run} className="tool-form">
       <label className="tool-label">Text to analyse</label>
       <UploadBar onText={setText} disabled={loading} />
+      <small className="tool-hint">{text.length.toLocaleString()} / 20,000 characters</small>
       <textarea className="tool-textarea" rows={8}
         placeholder="Paste text to check for style patterns…"
         value={text} onChange={e => setText(e.target.value)} disabled={loading} />
-      <button type="submit" className="primary-btn" disabled={loading || !text.trim()}>
+      <small className="tool-hint" role="status">Minimum 60 English words and 3 sentences · {words} words · {sentences} sentences</small>
+      <button type="submit" className="primary-btn" disabled={loading || !ready}>
         {loading ? <><Spinner /> Analyzing…</> : "Analyze writing style"}
       </button>
       <ErrMsg msg={err} />
@@ -327,7 +340,7 @@ function PDFChat({ pendingPdf, setPendingPdf }) {
 
   return (
     <div className="tool-form">
-      <input ref={fileRef} type="file" accept=".pdf"
+      <input ref={fileRef} disabled={chatLoading || uploading} type="file" accept=".pdf"
         onChange={handleFile} style={{ display: "none" }} id="pdf-input" />
 
       <label htmlFor="pdf-input"
@@ -341,13 +354,13 @@ function PDFChat({ pendingPdf, setPendingPdf }) {
           ) : (
             <>
               <span className="pdf-upload-title">Upload a PDF</span>
-              <span className="pdf-upload-hint">Click to select · Max 20 MB</span>
+              <span className="pdf-upload-hint">Text PDF · up to 20 MB and 500 pages · scans require OCR</span>
             </>
           )}
       </label>
 
       {session && !uploading && (
-        <button type="button" className="pdf-remove-btn" onClick={handleRemove}>
+        <button type="button" className="pdf-remove-btn" disabled={chatLoading} onClick={handleRemove}>
           Remove PDF
         </button>
       )}
@@ -392,7 +405,8 @@ function PDFChat({ pendingPdf, setPendingPdf }) {
 // ─── 5. Summarize ──────────────────────────────────────────────────
 
 function Summarize() {
-  const [text, setText] = useState("");
+  const [text, updateText] = useState("");
+  function setText(value) { updateText(value); setResult(null); setErr(""); }
   const [mode, setMode] = useState("brief");
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -410,6 +424,7 @@ function Summarize() {
     <form onSubmit={run} className="tool-form">
       <label className="tool-label">Text to summarize</label>
       <UploadBar onText={setText} disabled={loading} />
+      <small className="tool-hint">{text.length.toLocaleString()} / 20,000 characters</small>
       <textarea className="tool-textarea" rows={8}
         placeholder="Paste the text you want to summarize…"
         value={text} onChange={e => setText(e.target.value)} disabled={loading} />
@@ -419,13 +434,14 @@ function Summarize() {
         {[{ v: "brief", label: "Brief" }, { v: "detailed", label: "Detailed" }].map(({ v, label }) => (
           <button key={v} type="button"
             className={`style-pill ${mode === v ? "style-pill--active" : ""}`}
-            onClick={() => setMode(v)} disabled={loading}>
+            onClick={() => { setMode(v); setResult(null); setErr(""); }} disabled={loading}>
             {label}
           </button>
         ))}
       </div>
 
-      <button type="submit" className="primary-btn" disabled={loading || !text.trim()}>
+      {mode === "brief" && <small className="tool-hint">Brief requires 47+ characters and targets at most 65% of the input, capped at 600 characters.</small>}
+      <button type="submit" className="primary-btn" disabled={loading || (mode === "brief" && text.trim().length < 47) || !text.trim() || text.length > 20000}>
         {loading ? <><Spinner /> Summarizing…</> : "Summarize"}
       </button>
       <ErrMsg msg={err} />
@@ -454,33 +470,58 @@ const GAP_COLORS = {
 };
 
 function ResearchGaps() {
-  const [text, setText] = useState("");
+  const [text, updateText] = useState("");
+  function setText(value) { updateText(value); setResult(null); setErr(""); }
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
 
+  const request = useRef(null);
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (!loading) return;
+    const id = setInterval(() => setElapsed(t => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [loading]);
+
   async function run(e) {
     e.preventDefault();
-    setLoading(true); setErr(""); setResult(null);
-    try { setResult(await findResearchGaps(text)); }
-    catch (e) { setErr(e.message); }
-    finally { setLoading(false); }
+    const control = new AbortController();
+    request.current = control;
+    setElapsed(0); setLoading(true); setErr(""); setResult(null);
+    try {
+      const data = await findResearchGaps(text, control.signal);
+      if (!control.signal.aborted) {
+        const source = text.replace(/\s+/g, " ");
+        if (data.gaps?.some(gap => !gap.quote || !source.includes(gap.quote)))
+          throw new Error("Supporting excerpts could not be confirmed. Retry the analysis.");
+        setResult(data);
+      }
+    } catch (error) {
+      setErr(control.signal.aborted ? "Request cancelled. Server processing may finish." : error.message);
+    } finally { setLoading(false); }
   }
 
   return (
     <form onSubmit={run} className="tool-form">
       <label className="tool-label">Research paper or excerpt</label>
       <UploadBar onText={setText} disabled={loading} />
+      <small className="tool-hint">{text.length.toLocaleString()} / 20,000 characters</small>
       <textarea className="tool-textarea" rows={9}
         placeholder="Paste the paper text, abstract, or any section…"
         value={text} onChange={e => setText(e.target.value)} disabled={loading} />
-      <button type="submit" className="primary-btn" disabled={loading || !text.trim()}>
-        {loading ? <><Spinner /> Analysing…</> : "Find Research Gaps"}
+      <button type="submit" className="primary-btn" disabled={loading || !text.trim() || text.length > 20000}>
+        {loading ? <><Spinner /> Reviewing excerpt…</> : err ? "Retry analysis" : "Find Research Gaps"}
       </button>
+      {loading && <div className="tool-hint">
+        <span role="status">Excerpt submitted · Waiting for limitations and supporting quotes · {elapsed}s</span>
+        <button type="button" className="copy-btn" onClick={() => request.current?.abort()}>Cancel</button>
+      </div>}
       <ErrMsg msg={err} />
       {result && (
         <div className="result-box">
-          <p className="result-text">{result.overall_assessment}</p>
+          <p role="status" className="result-text">Source quotes checked. {result.overall_assessment}</p>
           {result.gaps?.length > 0 && (
             <div className="gaps-section">
               <p className="section-title">Identified gaps ({result.gaps.length})</p>
@@ -494,7 +535,9 @@ function ResearchGaps() {
                         {g.type}
                       </span>
                     </div>
+                    <strong>{g.basis === "stated" ? "Author-stated limitation" : "Inferred question"}</strong>
                     <p className="gap-desc">{g.description}</p>
+                    <blockquote>{g.quote}</blockquote>
                   </div>
                 ))}
               </div>

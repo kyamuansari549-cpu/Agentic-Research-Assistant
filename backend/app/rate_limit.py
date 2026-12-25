@@ -13,9 +13,7 @@ standalone token-bucket-rate-limiter project, keeping the same public API
 - A denied request gets HTTP 429 with a ``Retry-After`` header saying
   exactly how many seconds to wait for the next token.
 
-NOTE: state lives in process memory. On a multi-worker deployment each
-worker tracks separately -- use Redis for exact global limits in that
-case. Render runs a single uvicorn worker, so this is exact there.
+SHARED_STATE uses the configured SQL database across workers.
 """
 from __future__ import annotations
 
@@ -113,17 +111,43 @@ def _get_bucket(key: str, max_requests: int, window_seconds: int, now: float) ->
     return entry.bucket
 
 
+def _shared_wait(key, capacity, window):
+    from app import db
+    with db.get_conn() as conn:
+        cur = conn.cursor()
+        now = time.time()
+        cur.execute(db.sql("DELETE FROM shared_buckets WHERE expires <= ?"), (now,))
+        cur.execute(db.sql("""INSERT INTO shared_buckets VALUES (?, ?, ?, ?)
+            ON CONFLICT (scope_key) DO NOTHING"""), (key, capacity, now, now + window))
+        lock = " FOR UPDATE" if db.USE_POSTGRES else ""
+        cur.execute(db.sql("SELECT * FROM shared_buckets WHERE scope_key = ?" + lock), (key,))
+        row = cur.fetchone()
+        now = max(time.time(), row["updated"])
+        rate = capacity / window
+        tokens = min(capacity, row["tokens"] + (now - row["updated"]) * rate)
+        if tokens < 1:
+            return (1 - tokens) / rate
+        cur.execute(db.sql("""UPDATE shared_buckets SET tokens=?, updated=?, expires=?
+            WHERE scope_key=?"""), (tokens - 1, now, now + window, key))
+        return 0
+
+
 def check_rate_limit(key: str, max_requests: int, window_seconds: int = 60) -> None:
     """Raise HTTP 429 if ``key``'s bucket is empty.
 
     The bucket holds ``max_requests`` tokens and refills at
     ``max_requests / window_seconds`` tokens per second.
     """
-    now = time.monotonic()
-    with _lock:
-        _cleanup(now)
-        bucket = _get_bucket(key, max_requests, window_seconds, now)
-    allowed, retry_after = bucket.allow(1.0)
+    from app.config import settings
+    if settings.shared_state:
+        retry_after = _shared_wait(key, max_requests, window_seconds)
+        allowed = retry_after == 0
+    else:
+        now = time.monotonic()
+        with _lock:
+            _cleanup(now)
+            bucket = _get_bucket(key, max_requests, window_seconds, now)
+        allowed, retry_after = bucket.allow(1.0)
     if not allowed:
         raise HTTPException(
             status_code=429,

@@ -122,3 +122,21 @@ mark {background:#eac35655;color:inherit;}
   .preview[open] {position:static;max-height:none;overflow:visible;}
   .shell:has(.reader-focus) .sidebar,.close-preview,.sample + .shell {display:none}
 }
+
+.tool-hint, .claim-map, .reading-info, .run-usage, .entry-body small, .page-context {
+  color:var(--text-2); font-size:14px; line-height:1.55;
+}
+.tool-hint, .claim-map small { display:block; margin:6px 0; }
+.claim-map { margin:14px 0; overflow-wrap:anywhere; }
+.claim-map details { border-top:1px solid var(--border); padding:10px 0; }
+.claim-map summary, .entry-body summary { cursor:pointer; color:var(--accent-strong); }
+.claim-map blockquote, .gap-card blockquote { border-left:2px solid var(--accent-strong); padding-left:12px; margin:12px 0; }
+.history-item:is(:hover,:focus-visible) .history-query { white-space:normal; overflow-wrap:anywhere; }
+.timeline-entry.active { color:var(--accent-strong); font-weight:600; }
+.timeline-entry.active .dot { background:var(--accent-strong); }
+.timeline-entry.revision .entry-body p { color:var(--text-2); }
+.review-warning { font-size:15px; line-height:1.55; overflow-wrap:anywhere; }
+
+.evidence-pair {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr)); gap:12px; overflow-wrap:anywhere}
+.claim-review textarea {display:block; width:100%; min-height:6rem; padding:10px; background:transparent; color:inherit; font:inherit; border:1px solid currentColor; border-radius:8px}
+.claim-review small {display:block; margin:8px 0}

@@ -13,6 +13,9 @@ log = logging.getLogger(__name__)
 
 
 def tavily_search(query, max_results, *, include_raw_content=False):
+    from app.usage import current
+    if tracker := current.get():
+        tracker.before_call("tavily")
     response = httpx.post(
         "https://api.tavily.com/search",
         headers={"Authorization": f"Bearer {settings.tavily_api_key}"},
@@ -24,7 +27,10 @@ def tavily_search(query, max_results, *, include_raw_content=False):
         timeout=15,
     )
     response.raise_for_status()
-    rows = response.json()["results"]
+    payload = response.json()
+    if payload.get("error") or payload.get("errors"):
+        raise ValueError("Search provider returned an error")
+    rows = payload["results"]
     if not isinstance(rows, list):
         raise ValueError("Invalid search result list")
     return rows

@@ -507,6 +507,7 @@ def research_gaps(req: ResearchGapRequest, user: dict = Depends(get_current_user
 
     gaps = [
         ResearchGap(
+            basis=g["basis"], quote=g["quote"],
             title=g.get("title", ""),
             description=g.get("description", ""),
             type=g.get("type", ""),

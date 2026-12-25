@@ -148,6 +148,8 @@ class ResearchGapRequest(BaseModel):
 
 
 class ResearchGap(BaseModel):
+    basis: str
+    quote: str
     title: str
     description: str
     type: str

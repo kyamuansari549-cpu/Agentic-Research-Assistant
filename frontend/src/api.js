@@ -246,8 +246,9 @@ export async function summarizeText(text, mode = "brief") {
   return res.json();
 }
 
-export async function findResearchGaps(text) {
+export async function findResearchGaps(text, signal) {
   const res = await fetch(`${API_BASE}/api/research-gaps`, {
+    signal,
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({ text }),

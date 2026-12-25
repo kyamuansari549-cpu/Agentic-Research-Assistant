@@ -3,6 +3,7 @@
 from collections import Counter
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from decimal import Decimal
 from threading import Lock
 from time import monotonic
 
@@ -35,10 +36,23 @@ class Usage:
                 }
             )
 
-    def before_call(self):
+    reserved: Decimal = Decimal(0)
+
+    def before_call(self, provider=None):
+        """Reserve before dispatch, retaining charges for failed and concurrent attempts."""
+
         with self.lock:
             if self.counts["total"] >= settings.max_job_tokens:
                 raise BudgetReached("Research reached the configured token budget.")
+
+            if settings.max_run_usd is not None:
+                price = settings.request_ceiling_usd.get(provider)
+                if price is None or not 0 <= price < float("inf"):
+                    raise BudgetReached(f"No valid request ceiling for {provider}.")
+                next_total = self.reserved + Decimal(str(price))
+                if next_total > Decimal(str(settings.max_run_usd)):
+                    raise BudgetReached("Research reached the configured spend ceiling.")
+                self.reserved = next_total
 
     def retry(self, delay, *, is_retry=True):
         with self.lock:
@@ -71,5 +85,6 @@ class Usage:
                 "backoff": round(self.counts["backoff"], 2),
                 "calls": len(self.attempts) or (self.counts["groq"] + self.counts["gemini"] + self.counts["nvidia"] + self.counts["cloudflare"]),
                 "tokens": self.counts["total"] if not self.incomplete else None,
+                "reserved_usd": float(self.reserved) if settings.max_run_usd else None,
                 "estimated_usd": round(cost, 6) if priced and self.counts["total"] else None,
             }

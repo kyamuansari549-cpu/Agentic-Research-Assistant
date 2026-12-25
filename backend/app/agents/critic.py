@@ -19,6 +19,10 @@ when they clarify the question. Require direct comparative evidence for relative
 impact, rankings or causal magnitude. Use SEARCH with a concrete query if essential
 support is absent, otherwise remove unsupported tangents. Check names, numbers, units, concept distinctions, omitted research angles,
 conflicting uncited evidence, and whether conclusions exceed the evidence.
+For each material claim check that the cited excerpt supports its population,
+comparator, time period, price assumptions and measured endpoints. A partial charge
+is not a full charge. When sources disagree require attributed, qualified findings
+and identify the conflicting source IDs. Flag unsupported certainty or causal upgrades.
 Check each attribution separately, including dates of projections. Flag
 paraphrased repetition, irrelevant citation bundles and outdated evidence.
 Group claims by subject, causal relationship and outcome across sections.
@@ -124,6 +128,17 @@ def critic_node(state):
             "edit_lines": [],
         }
 
+    # Deterministic scope failures already require an edit. Review the
+    # corrected version once, including all material claims and conflicts.
+    if (issues and count == 0 and settings.max_revision_cycles > 0
+            and state.get("options", {}).get("mode") != "quick"
+            and any("contrary cost evidence" in i or "full charging range" in i
+                    or "beyond the study design" in i or "beyond the cited population" in i for i in issues)):
+        locations = {c["claim_id"]: c["line"] for c in extract_claims(state["draft_report"])}
+        return dict(review_status="needs_review", approved=False, revision_count=1,
+                    search_needed=False, verification_queries=[], review_actions=[],
+                    edit_lines=sorted({locations[k] for i in issues for k in re.findall(r"\bC\d+\b", i)
+                                       if k in locations}), critic_feedback=" ".join(issues))
     checks = []
     review_key = ""
     result = ""
@@ -146,7 +161,19 @@ def critic_node(state):
         # The evidence registry already bounds passage length. Avoid cutting
         # supporting sentences out of a cited passage during review.
         uncited = [source for source in evidence if source["id"] not in cited]
-        passages = cited_passages + uncited[:3] if cited_passages else evidence[:8]
+        conflicts = {key for row in (state.get("quality") or {}).get("claim_bindings", [])
+                     for key in row.get("conflicts", [])}
+        # A highly relevant counterexample must not be hidden by retrieval order.
+        from app.tools.evidence import content_terms
+        claim_terms = [content_terms(row["text"]) for row in
+                       (state.get("quality") or {}).get("claim_bindings", [])]
+        def relevance(item):
+            terms = content_terms(item["passage"])
+            overlap = max((len(keys & terms) / max(1, len(keys)) for keys in claim_terms), default=0)
+            return (item["id"] in conflicts, overlap + .15 * item.get("authority_score", 0))
+        uncited.sort(key=relevance, reverse=True)
+        passages = cited_passages + [s for i, s in enumerate(uncited)
+                                      if i < 3 or s["id"] in conflicts] if cited_passages else evidence[:8]
         claims = extract_claims(state["draft_report"])
         locations = {c["claim_id"]: c["line"] for c in claims}
         source_ids = {item["id"] for item in evidence}

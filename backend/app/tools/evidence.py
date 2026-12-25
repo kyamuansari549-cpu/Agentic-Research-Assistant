@@ -13,6 +13,8 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from app.tools.grounding import scope_issue
+
 CITATION = re.compile(r"\[S(\d+)\]", re.IGNORECASE)
 CITATION_GROUP = re.compile(r"\[\s*S(\d+)(?:\s*[,;]\s*S(\d+))*\s*\]", re.IGNORECASE)
 LINK = re.compile(r"!?\[([^]]*)\]\([^)\n]*\)|(?:https?://|www\.)[^\s<>]+", re.IGNORECASE)
@@ -641,7 +643,7 @@ def _quantities(text):
 def normalize_citations(text: str) -> str:
     def replace(match):
         ids = re.findall(r"S(\d+)", match.group(0), re.IGNORECASE)
-        return "".join(f"[S{int(number)}]" for number in ids)
+        return "".join(dict.fromkeys(f"[S{int(number)}]" for number in ids))
 
     return CITATION_GROUP.sub(replace, str(text or ""))
 
@@ -825,6 +827,9 @@ def check_draft(draft, evidence, *, heading_only=False):
         if not ids:
             problems.append(f"Claim {claim['claim_id']} needs an inline source ID.")
             continue
+        problem = scope_issue(text, [registry[key] for key in ids], registry.values())
+        if problem:
+            problems.append(f"Claim {cid} {problem}")
         reference = " ".join(str(registry[key].get("passage") or "") for key in ids)
         if re.search(r"\d\s*(?:%|percent\b)", text, re.IGNORECASE):
             passages = [str(registry[k].get("passage") or "") for k in ids]
@@ -833,6 +838,10 @@ def check_draft(draft, evidence, *, heading_only=False):
                 problems.append(f"Claim {cid} needs one passage containing all figures, or separate the statistics.")
             elif all(projection_error(text, p) for p in complete):
                 problems.append(f"Claim {cid} {projection_error(text, complete[0])}")
+        if (len(numbers(text)) > 1 and not re.search(r"\d\s*(?:%|percent\b)", text, re.IGNORECASE)
+                and not re.search(r"\b(?:versus|vs|compared (?:to|with))\b", text, re.IGNORECASE)
+                and all(numbers(text) - numbers(registry[k]["passage"]) for k in ids)):
+            problems.append(f"Claim {cid} must split quantities drawn from different passages.")
         if numbers(text) - numbers(reference):
             problems.append(
                 f"A number in claim {claim['claim_id']} is missing from its cited passages."

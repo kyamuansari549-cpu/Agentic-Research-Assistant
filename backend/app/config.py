@@ -38,6 +38,10 @@ class Settings(BaseSettings):
 
     # --- Database (Supabase Postgres) ---
     database_url: str = "sqlite:///data.db"
+    shared_state: bool = False
+    max_run_usd: float | None = Field(None, gt=0, allow_inf_nan=False)
+    # Upper bounds per attempted request, including hidden tokens and provider fees.
+    request_ceiling_usd: dict[str, float] = Field(default_factory=dict)
     job_workers: int = Field(2, ge=1, le=4)
     max_job_tokens: int = Field(60000, ge=1000)
     groq_input_per_million: float | None = Field(None, ge=0)

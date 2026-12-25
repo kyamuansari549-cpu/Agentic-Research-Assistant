@@ -1,12 +1,12 @@
 """
 Summarization tool — condenses text using the Groq LLM.
-Supports two length modes: brief (3-5 sentences) and detailed (structured).
+Supports two length modes: brief (up to 65% of source length) and detailed (structured).
 """
 from app.tools.llm import call_llm
 
 _BRIEF_SYSTEM = """
 You are a summarization assistant. Read the following text and write a
-clear, accurate summary in 3-5 sentences. Capture the main argument,
+short summary in one or two sentences. Preserve uncertainty, quantities and negations. Never imply causation from association. Capture the main argument,
 key findings, and any important conclusions. Do not add information
 that is not in the original text.
 """.strip()
@@ -36,4 +36,33 @@ def summarize(text: str, mode: str = "brief") -> str:
     system = _DETAILED_SYSTEM if mode == "detailed" else _BRIEF_SYSTEM
     user_prompt = f"Text to summarize:\n\n{text.strip()}"
 
-    return call_llm(system, user_prompt, temperature=0.3)
+    import re
+
+    from app.tools.fidelity import NEGATION, UNCERTAIN, safe
+
+    if mode == "detailed":
+        return call_llm(system, user_prompt, temperature=0.3)
+    source = text.strip()
+    limit = min(600, int(len(source) * 0.65))
+    if limit < 30:
+        raise ValueError("Use at least 47 characters for a brief summary.")
+    result = call_llm(system + f" Maximum {limit} characters including spaces.",
+                      user_prompt, temperature=0.1).strip()
+    from app.tools.evidence import numbers
+    # Preserve the measurements in short studies when they fit.
+    figures = numbers(source)
+    if (len(result) <= limit and safe(source, result)
+            and (len(figures) > 4 or figures <= numbers(result))):
+        return result
+    sentences = re.split(r"(?<=[.!?])\s+", source)
+    chosen = []
+    for i in sorted(range(len(sentences)), key=lambda i: (
+        not bool(NEGATION.search(sentences[i]) or UNCERTAIN.search(sentences[i])),
+        not any(ch.isdigit() for ch in sentences[i]), i
+    )):
+        if sum(len(sentences[j])+1 for j in chosen) + len(sentences[i]) <= limit:
+            chosen.append(i)
+    result = " ".join(sentences[j] for j in sorted(chosen))
+    if safe(source, result) and (len(figures) > 4 or figures <= numbers(result)):
+        return result
+    raise ValueError("Could not shorten this passage safely. Try a longer passage or Detailed mode.")

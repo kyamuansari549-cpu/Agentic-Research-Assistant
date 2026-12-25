@@ -14,7 +14,9 @@ from app.tools.web_search import tavily_search
 MIN_SENTENCE_LEN = 40
 MAX_SENTENCES = 6
 DISCLAIMER = (
-    "This sample covers up to six long sentences. A match can be a quotation. "
+    "We check up to six longest distinct sentences of at least 40 characters for exact wording. "
+    "Quotations can match. Paraphrases and paywalled material may be missed. "
+    "An unmatched sample cannot prove originality. "
     "Searches can miss material on the public web and in private collections."
 )
 
@@ -47,7 +49,12 @@ def _wikipedia(sentence):
         },
     )
     response.raise_for_status()
-    rows = response.json()["query"]["search"]
+    payload = response.json()
+    if payload.get("error") or payload.get("errors"):
+        raise ValueError("Wikipedia search failed")
+    rows = payload["query"]["search"]
+    if not isinstance(rows, list):
+        raise ValueError("Invalid Wikipedia search results")
     return [
         (
             "https://en.wikipedia.org/wiki/" + quote(r["title"].replace(" ", "_")),
@@ -73,12 +80,14 @@ def _check_one(sentence):
     if settings.tavily_api_key:
         searches.extend([lambda: _tavily(sentence, True), lambda: _tavily(sentence, False)])
     completed = 0
-    for lookup in searches:
+    for index, lookup in enumerate(searches):
         try:
             rows = lookup()
             for url, body in rows:
-                if public_link(url) and _normalize(sentence) in _normalize(body):
-                    return True, url
+                if not public_link(url) or not body.strip():
+                    raise ValueError("Search result has no usable text or URL")
+                if _normalize(sentence) in _normalize(body):
+                    return completed == index, url
             completed += 1
         except Exception:
             # Keep the remaining checks usable during a provider failure.
@@ -113,7 +122,7 @@ def check_plagiarism(text):
         if url
     ]
     result.update(sentences_checked=checked, suspicious_segments=matched)
-    if not checked:
+    if not checked and not matched:
         return dict(
             result, overall_summary="Check unavailable. Searches failed. Please try again later."
         )

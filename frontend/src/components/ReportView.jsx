@@ -32,6 +32,7 @@ function slugify(text, seen) {
 }
 
 export default function ReportView({ reportId, report, metadata = {}, chartPath }) {
+  const [edits, setEdits] = useState({});
   const [notes, setNotes] = useState(metadata.notes || []);
   const [quote, setQuote] = useState("");
   const [comment, setComment] = useState("");
@@ -79,7 +80,7 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
     if (!notes.length) return;
     // DOM Range and the Markdown tree both count UTF-16 text units.
     let offset = 0;
-    const sorted = [...notes].sort((a,b) => a.start - b.start);
+    const sorted = notes.filter(n => !n.note.startsWith("[Review ")).sort((a,b) => a.start - b.start);
     function walk(node) {
       if (!node.children) return;
       node.children = node.children.flatMap(child => {
@@ -132,6 +133,11 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
   const { review_status: status, critic_feedback: feedback, evidence = [], cited = [], usage, retrieval_metrics: metrics, coverage, quality } = metadata;
   const matched = status === "source_matched";
   const approved = status === "approved";
+  const pending = quality?.repair?.pending?.length || 0;
+  function openSource(id) {
+    const node = document.getElementById("passage-" + id);
+    if (node) { node.open = true; node.querySelector("summary").focus(); node.scrollIntoView({block:"center"}); }
+  }
   const destinations = new Set(evidence.map(s => s.url));
   const components = {
     img: () => null,
@@ -142,8 +148,7 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
         onClick={e => {
           if (e.ctrlKey || e.metaKey) return;
           e.preventDefault();
-          const node = document.getElementById("passage-" + source.id);
-          if (node) { node.open = true; node.querySelector("summary").focus(); node.scrollIntoView({block:"center"}); }
+          openSource(source.id);
         }}>{children}</a>;
     },
     h1: headingComponent("h1"),
@@ -166,10 +171,38 @@ export default function ReportView({ reportId, report, metadata = {}, chartPath 
       {!approved && !matched && !sample && (
         <div className="review-warning" role="status">
           <strong>{status === "insufficient_evidence" ? "Insufficient evidence" : status ? "Needs review" : "Review status unavailable"}</strong>
+          {pending > 0 && <strong> · {pending} unresolved edits of {quality.repair.requested.length}</strong>}
+          {pending > 0 && <ul>{quality.repair.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
           <p>{feedback || "This report predates saved review results. Check its sources before relying on it."}</p>
           {status === "revision_limit_reached" && <small>Revision limit reached</small>}
         </div>
       )}
+      {quality?.claim_bindings?.length > 0 && <details className="claim-map">
+        <summary>Inspect claims and cited excerpts · {quality.claim_bindings.length}</summary>
+        <p>Closest matching sentences are navigation aids. Check full passages for context.</p>
+        {quality.claim_bindings.map(c => <details key={c.claim_id}>
+          <summary>{c.claim_id} · {c.text}</summary>
+          <div className="evidence-pair">
+            <div><strong>Cited evidence</strong>
+              {c.sources.map((s, i) => <blockquote key={i}><button className="copy-btn" onClick={() => openSource(s.id)}>Open {s.id}</button> {s.excerpt}
+                {s.scope.length > 0 && <small>Scope · {s.scope.join(" · ")}</small>}</blockquote>)}
+            </div>
+            {c.conflicts.length > 0 && <div><strong>Potential conflicts</strong>
+              {c.conflicts.map(id => <blockquote key={id}><button className="copy-btn" onClick={() => openSource(id)}>Open {id}</button> {evidence.find(s => s.id === id)?.passage}</blockquote>)}
+            </div>}
+          </div>
+          {reportId && <div className="claim-review no-print">
+            {notes.filter(n => n.note.startsWith("[Review " + c.claim_id + "]")).map((n,i) => <p key={i}>{n.note}</p>)}
+            <textarea aria-label={"Proposed edit for " + c.claim_id} placeholder="Suggest corrected wording and source IDs" maxLength={900}
+              value={edits[c.claim_id] ?? c.text.slice(0,900)} onChange={e => setEdits({...edits,[c.claim_id]: e.target.value})}/>
+            {["Flag claim", "Save proposed edit"].map((label,i) => <button className="copy-btn" key={label}
+              disabled={saving || notes.length >= 40 || Boolean(i && (!edits[c.claim_id]?.trim() || edits[c.claim_id].trim() === c.text))}
+              onClick={() => persist([...notes, {start:0, quote:c.text.slice(0,500), note:"[Review " + c.claim_id + "] " + (i ? "Proposed edit · " + edits[c.claim_id].trim() : "Flagged")}])}>{label}</button>)}
+            <small>Saved in your notes. Proposals do not change the report or its review status.</small>
+            {message && <p role="status">{message}</p>}
+          </div>}
+        </details>)}
+      </details>}
       {toc.length > 1 && (
         <nav className="report-toc no-print" aria-label="Report sections">
           {toc.map((item) => (

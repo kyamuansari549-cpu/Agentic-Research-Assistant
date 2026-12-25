@@ -161,7 +161,7 @@ def _fallback_ready() -> bool:
 def _prototype_research(system_prompt, user_prompt, temperature, task):
     tracker = current.get()
     if tracker:
-        tracker.before_call()
+        tracker.before_call("nvidia")
     started = time.monotonic()
     result = "failed"
     try:
@@ -285,8 +285,6 @@ def call_llm(
     for attempt in range(len(_RETRY_DELAYS) + 1):
         if not providers:
             break
-        if tracker:
-            tracker.before_call()
         now = time.monotonic()
         # The task default wins ties. A slow fallback may already have consumed Groq's wait.
         def cooldown_key(name):
@@ -313,6 +311,8 @@ def call_llm(
             tracker.retry(wait, is_retry=bool(attempt))
         if wait:
             time.sleep(wait)
+        if tracker:
+            tracker.before_call(provider)
         started = time.monotonic()
         result = "failed"
         try:

@@ -129,7 +129,7 @@ def detect_ai_content(text: str) -> dict:
         "style_score": score, "signals_found": signals,
         "overall_summary": (
             f"Across {len(sentences)} sentences, the text contains {markers['count']} selected "
-            f"phrases and {fillers['count']} transition words. Higher scores reflect more "
+            f"phrases. Selected transition filler occurrences: {fillers['count']}. Higher scores reflect more "
             "uniform sentences or more frequent use of these expressions."
         ),
         "disclaimer": _DISCLAIMER,

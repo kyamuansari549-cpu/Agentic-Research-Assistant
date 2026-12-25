@@ -162,6 +162,7 @@ async def process(job):
     tracker = usage.Usage()
     token = usage.current.set(tracker)
     stages = []
+    rounds = 0
     options = json.loads(job.get("options") or "{}")
     stream = research_graph.astream({"job_id": job["id"], "query": job["query"], "options": options})
     try:
@@ -173,6 +174,13 @@ async def process(job):
             for node, output in step.items():
                 seconds = round(time.monotonic() - started, 2)
                 event = describe(node, output)
+                rounds = output.get("search_rounds", rounds)
+                if node == "critic":
+                    from app.agents.critic import route_after_critic
+                    event["next_agent"] = route_after_critic({**output, "search_rounds": rounds})
+                else:
+                    event["next_agent"] = {"planner": "researcher", "researcher": "coder",
+                                           "coder": "writer", "writer": "critic"}.get(node)
                 after = tracker.summary()
                 stages.append({
                     "agent": event["agent"], "seconds": seconds,

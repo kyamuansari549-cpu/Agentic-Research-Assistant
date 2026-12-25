@@ -88,6 +88,13 @@ def ping_db() -> bool:
 def init_db():
     with get_conn() as conn:
         cur = conn.cursor()
+        cur.execute("""CREATE TABLE IF NOT EXISTS shared_buckets (
+            scope_key TEXT PRIMARY KEY, tokens DOUBLE PRECISION NOT NULL,
+            updated DOUBLE PRECISION NOT NULL, expires DOUBLE PRECISION NOT NULL)""")
+        cur.execute("""CREATE TABLE IF NOT EXISTS pdf_sessions (
+            sid TEXT PRIMARY KEY, user_id TEXT NOT NULL, filename TEXT NOT NULL,
+            content TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL)""")
+        cur.execute("CREATE INDEX IF NOT EXISTS bucket_expiry ON shared_buckets (expires)")
         cur.execute("""CREATE TABLE IF NOT EXISTS users (
             id TEXT PRIMARY KEY, google_sub TEXT UNIQUE NOT NULL, email TEXT NOT NULL,
             name TEXT, picture TEXT, created_at DOUBLE PRECISION NOT NULL)""")

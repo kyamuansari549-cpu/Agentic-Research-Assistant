@@ -19,7 +19,7 @@ from app.tools.llm import call_llm
 
 RISK = re.compile(
     r"\b(caus\w*|accelerat\w*|slow\w*|increas\w*|decreas\w*|destroy\w*|"
-    r"reduc\w*|methane|project\w*|predict\w*|primarily|universally|more than|less than)\b|\b(?:19|20)\d\d\b|\d\s*%|\bper\s*cent\b|\d\s+(?:million|billion|trillion)\b",
+    r"cheaper|faster|full charge|undercut|resulted in|reduc\w*|methane|project\w*|predict\w*|primarily|universally|more than|less than)\b|\b(?:19|20)\d\d\b|\d\s*%|\bper\s*cent\b|\d\s+(?:million|billion|trillion)\b",
     re.IGNORECASE,
 )
 

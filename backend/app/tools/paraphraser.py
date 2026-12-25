@@ -35,4 +35,14 @@ def paraphrase(text: str, style: str = "academic") -> str:
     system_prompt = STYLE_PROMPTS.get(style, STYLE_PROMPTS["academic"])
     user_prompt = f"Text to rewrite:\n\n{text.strip()}"
 
-    return call_llm(system_prompt, user_prompt, temperature=0.5)
+    from app.tools.fidelity import safe
+    system_prompt += (
+        " Preserve every number, unit, uncertainty, negation and causal limitation. "
+        "Never infer study design, significance or preliminary status. Return only the rewrite."
+    )
+    for _ in range(2):
+        result = call_llm(system_prompt, user_prompt, temperature=0.15)
+        if safe(text, result, rewrite=True):
+            return result
+        system_prompt += " Stay closer to the text and retain the original qualifiers verbatim."
+    raise ValueError("The rewrite changed a quantity or qualifier. Original retained. Try a shorter passage.")

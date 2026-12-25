@@ -1,6 +1,6 @@
 """
 PDF parsing tool — extracts text from an uploaded PDF file and stores
-it in a simple in-memory session store keyed by a session ID.
+it in a local or shared SQL session store keyed by a session ID.
 The /api/pdf-chat endpoint then uses the stored text as context for
 follow-up questions.
 """
@@ -10,6 +10,9 @@ import uuid
 from threading import RLock
 
 from pypdf import PdfReader
+
+from app import db
+from app.config import settings
 
 # In-memory store: {session_id: {"filename": str, "text": str,
 #                                "user_id": str, "created_at": float}}
@@ -40,7 +43,14 @@ def parse_pdf(file_bytes: bytes, filename: str) -> str:
     Extract all text from a PDF given its raw bytes.
     Returns the extracted plain text.
     """
-    reader = PdfReader(io.BytesIO(file_bytes))
+    from pypdf.errors import PdfReadError
+
+    try:
+        reader = PdfReader(io.BytesIO(file_bytes))
+    except (PdfReadError, ValueError, OSError) as exc:
+        raise ValueError("Unreadable PDF. Check the file or export it again.") from exc
+    if reader.is_encrypted:
+        raise ValueError("Upload an unlocked PDF.")
     pages = []
     size = 0
     if len(reader.pages) > 500:
@@ -67,6 +77,21 @@ def store_pdf_session(filename: str, text: str, user_id: str) -> str:
     expires after PDF_SESSION_TTL_SECONDS, and the store is capped so
     memory can't grow without bound.
     """
+    if settings.shared_state:
+        sid = uuid.uuid4().hex
+        with db.get_conn() as conn:
+            cur = conn.cursor()
+            if db.USE_POSTGRES:
+                cur.execute("LOCK TABLE pdf_sessions IN SHARE ROW EXCLUSIVE MODE")
+            now = time.time()
+            cur.execute(db.sql("DELETE FROM pdf_sessions WHERE created_at <= ?"),
+                        (now - PDF_SESSION_TTL_SECONDS,))
+            cur.execute(db.sql("""DELETE FROM pdf_sessions WHERE sid IN
+                (SELECT sid FROM pdf_sessions ORDER BY created_at DESC, sid LIMIT 2147483647 OFFSET ?)"""),
+                        (PDF_SESSION_MAX_ENTRIES - 1,))
+            cur.execute(db.sql("INSERT INTO pdf_sessions VALUES (?, ?, ?, ?, ?)"),
+                        (sid, user_id, filename, text.replace(chr(0), ""), now))
+        return sid
     with _lock:
         _evict_expired()
         if len(_pdf_sessions) >= PDF_SESSION_MAX_ENTRIES:
@@ -88,6 +113,14 @@ def get_pdf_session(session_id: str, user_id: str | None = None) -> dict | None:
     Returns None if not found, expired, or (when *user_id* is given)
     owned by a different user.
     """
+    if settings.shared_state:
+        with db.get_conn() as conn:
+            cur = conn.cursor()
+            cur.execute(db.sql("DELETE FROM pdf_sessions WHERE created_at <= ?"),
+                        (time.time() - PDF_SESSION_TTL_SECONDS,))
+            cur.execute(db.sql("""SELECT filename, content AS text, user_id, created_at
+                FROM pdf_sessions WHERE sid=? AND user_id=?"""), (session_id, user_id))
+            return db._row(cur.fetchone())
     with _lock:
         _evict_expired()
         session = _pdf_sessions.get(session_id)
@@ -100,5 +133,9 @@ def get_pdf_session(session_id: str, user_id: str | None = None) -> dict | None:
 
 def delete_pdf_session(session_id: str) -> None:
     """Remove a session once the user is done."""
+    if settings.shared_state:
+        with db.get_conn() as conn:
+            conn.cursor().execute(db.sql("DELETE FROM pdf_sessions WHERE sid=?"), (session_id,))
+        return
     with _lock:
         _pdf_sessions.pop(session_id, None)

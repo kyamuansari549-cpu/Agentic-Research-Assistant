@@ -31,7 +31,7 @@ export default function AgentTimeline({ steps, isRunning }) {
           <span />
           <span />
         </div>
-        <p>Dispatch a question and you'll see the team plan, research, and revise it here — step by step.</p>
+        <p>{isRunning ? "Starting research…" : "Research steps appear here."}</p>
       </div>
     );
   }
@@ -41,8 +41,7 @@ export default function AgentTimeline({ steps, isRunning }) {
       {steps.map((step, i) => {
         const meta = AGENT_META[step.agent] || AGENT_META.system;
         const isRevision = step.message.startsWith("Requested a revision");
-        const isLast = i === steps.length - 1;
-        const isActive = isLast && isRunning;
+        const isActive = step.status === "started" && isRunning;
         return (
           <motion.li
             key={i}
@@ -61,10 +60,9 @@ export default function AgentTimeline({ steps, isRunning }) {
                 </span>
                 {isRevision && <span className="loop-badge">↻ revision</span>}
               </div>
-              <p>
-                {step.message}
-                {isActive && <ThinkingDots />}
-              </p>
+              {step.agent === "critic" && step.message.length > 140
+                ? <details><summary>{isRevision ? "Revision requested" : "Review notes"} · Show details</summary><p>{step.message}</p></details>
+                : <p>{step.message}</p>}
               {step.payload?.chart_path && (
                 <span className="chart-tag">chart.png generated</span>
               )}
@@ -72,6 +70,9 @@ export default function AgentTimeline({ steps, isRunning }) {
           </motion.li>
         );
       })}
+      {isRunning && <li className="timeline-entry active" role="status">
+        <span className="dot" />{AGENT_META[steps.at(-1)?.next_agent]?.label || "Research"} · Working <ThinkingDots />
+      </li>}
     </ol>
   );
 }
