@@ -159,7 +159,7 @@ def describe(node, output):
 
 async def process(job):
     events = []
-    tracker = usage.Usage()
+    tracker = usage.Usage(job=job)
     token = usage.current.set(tracker)
     stages = []
     rounds = 0

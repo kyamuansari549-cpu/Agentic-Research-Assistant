@@ -114,6 +114,10 @@ def init_db():
             cur.execute("ALTER TABLE research_jobs ADD COLUMN IF NOT EXISTS options TEXT")
         elif "options" not in [r["name"] for r in cur.execute("PRAGMA table_info(research_jobs)")]:
             cur.execute("ALTER TABLE research_jobs ADD COLUMN options TEXT")
+        if USE_POSTGRES:
+            cur.execute("ALTER TABLE research_jobs ADD COLUMN IF NOT EXISTS reserved TEXT DEFAULT '0'")
+        elif "reserved" not in [r["name"] for r in cur.execute("PRAGMA table_info(research_jobs)")]:
+            cur.execute("ALTER TABLE research_jobs ADD COLUMN reserved TEXT DEFAULT '0'")
         cur.execute("CREATE INDEX IF NOT EXISTS by_job_state ON research_jobs (state, updated)")
         cur.execute("CREATE INDEX IF NOT EXISTS by_report_user ON reports (user_id, created_at)")
 
@@ -186,21 +190,20 @@ def insert_report(cur, report_id, user_id, query, report_markdown, chart_path, m
     )
 
 
-def list_reports(user_id: str) -> list[dict]:
+def list_reports(user_id: str, before="", search="") -> list[dict]:
+    filters = ["user_id=?"]
+    args = [user_id]
+    if search:
+        filters.append("lower(query) LIKE lower(?) ESCAPE '!'")
+        args.append("%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%")
+    if before:
+        timestamp, _, key = before.partition(":")
+        filters.append("(created_at < ? OR (created_at = ? AND id < ?))")
+        args.extend([float(timestamp), float(timestamp), key])
     with get_conn() as conn:
         cur = conn.cursor()
-        if USE_POSTGRES:
-            cur.execute(
-                "SELECT id, query, created_at FROM reports "
-                "WHERE user_id = %s ORDER BY created_at DESC LIMIT 50",
-                (user_id,),
-            )
-        else:
-            cur.execute(
-                "SELECT id, query, created_at FROM reports "
-                "WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
-                (user_id,),
-            )
+        cur.execute(sql("SELECT id, query, created_at FROM reports WHERE " + " AND ".join(filters)
+                        + " ORDER BY created_at DESC, id DESC LIMIT 50"), args)
         return [_row(r) for r in cur.fetchall()]
 
 

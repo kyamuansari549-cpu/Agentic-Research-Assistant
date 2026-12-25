@@ -140,3 +140,4 @@ mark {background:#eac35655;color:inherit;}
 .evidence-pair {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr)); gap:12px; overflow-wrap:anywhere}
 .claim-review textarea {display:block; width:100%; min-height:6rem; padding:10px; background:transparent; color:inherit; font:inherit; border:1px solid currentColor; border-radius:8px}
 .claim-review small {display:block; margin:8px 0}
+.history-filter {width: 96%; margin: 4px 2% 10px; padding: 8px; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 8px;}

@@ -158,8 +158,13 @@ def cancel_research(job_id: str, user: dict = Depends(get_current_user)):
 
 
 @app.get("/api/reports")
-def get_reports(user: dict = Depends(get_current_user)):
-    return db.list_reports(user["id"])
+def get_reports(user: dict = Depends(get_current_user), before: str = "", search: str = ""):
+    if len(search) > 300 or len(before) > 100:
+        raise HTTPException(422, "History filter too long")
+    try:
+        return db.list_reports(user["id"], before, search.strip())
+    except ValueError:
+        raise HTTPException(422, "Invalid history cursor") from None
 
 
 @app.get("/api/reports/{report_id}")
@@ -182,7 +187,7 @@ def report_follow_up(report_id: str, req: FollowUpRequest, user: dict = Depends(
         raise HTTPException(status_code=404, detail="Report not found")
     history = [turn.model_dump() for turn in req.history[-10:]]
     try:
-        answer = answer_follow_up(report["report_markdown"], req.question, history)
+        answer = answer_follow_up(report["report_markdown"], req.question, history, (report.get("metadata") or {}).get("evidence", []))
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
     return FollowUpResponse(answer=answer)

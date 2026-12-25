@@ -36,6 +36,29 @@ class Usage:
                 }
             )
 
+    job: dict | None = None
+
+    def authorize(self, price):
+        from app import db
+
+        with db.get_conn() as conn:
+            cur = conn.cursor()
+            if not db.USE_POSTGRES:
+                cur.execute("BEGIN IMMEDIATE")
+            cur.execute(db.sql("SELECT reserved FROM research_jobs WHERE id=? AND owner=? AND state='running'"
+                               + (" FOR UPDATE" if db.USE_POSTGRES else "")),
+                        (self.job["id"], self.job["owner"]))
+            row = cur.fetchone()
+            if not row:
+                raise BudgetReached("Research stopped or reassigned.")
+            total = Decimal(row["reserved"]) + price
+            if settings.max_run_usd is not None and total > Decimal(str(settings.max_run_usd)):
+                raise BudgetReached("Research reached the configured spend ceiling.")
+            if price:
+                cur.execute(db.sql("UPDATE research_jobs SET reserved=? WHERE id=?"),
+                            (str(total), self.job["id"]))
+            return total
+
     reserved: Decimal = Decimal(0)
 
     def before_call(self, provider=None):
@@ -45,11 +68,14 @@ class Usage:
             if self.counts["total"] >= settings.max_job_tokens:
                 raise BudgetReached("Research reached the configured token budget.")
 
+            if self.job and settings.max_run_usd is None:
+                self.authorize(Decimal(0))
             if settings.max_run_usd is not None:
                 price = settings.request_ceiling_usd.get(provider)
                 if price is None or not 0 <= price < float("inf"):
                     raise BudgetReached(f"No valid request ceiling for {provider}.")
-                next_total = self.reserved + Decimal(str(price))
+                amount = Decimal(str(price))
+                next_total = self.authorize(amount) if self.job else self.reserved + amount
                 if next_total > Decimal(str(settings.max_run_usd)):
                     raise BudgetReached("Research reached the configured spend ceiling.")
                 self.reserved = next_total

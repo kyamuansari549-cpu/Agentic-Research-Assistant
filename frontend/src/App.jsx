@@ -6,6 +6,7 @@ import AgentTimeline from "./components/AgentTimeline.jsx";
 import ReportView from "./components/ReportView.jsx";
 import HistorySidebar from "./components/HistorySidebar.jsx";
 import ToolsPanel from "./components/ToolsPanel.jsx";
+import ReactMarkdown from "react-markdown";
 import { startResearch, streamResearch, cancelResearch, fetchMe, loginUrl, fetchReport, askFollowUp } from "./api";
 
 import { Mark as BrandMark, Preview, Suggestions, Icon } from "./components/Workspace";
@@ -369,6 +370,7 @@ function Workspace({ reset }) {
     setSubmittedQuery(question);
     setQuery("");
     setSteps([]); setReport(""); setChartPath(null); setMetadata({});
+    jobRef.current = null;
     const started = Date.now();
     setStarted(started);
     clearError(); setIsRunning(true); setHasStarted(true);
@@ -389,9 +391,25 @@ function Workspace({ reset }) {
     }
   }
 
-  function handleStop() {
-    if (jobRef.current && isRunning) {
-      cancelResearch(jobRef.current);
+  const [stopping, setStopping] = useState(false);
+  async function handleStop() {
+    if (stopping) return;
+    if (isRunning) {
+      const id = jobRef.current;
+      if (!id) {
+        showError("Waiting for the job ID. Try Stop again when connected.");
+        return;
+      }
+      const run = generation.current;
+      setStopping(true);
+      const cancelled = await cancelResearch(id);
+      setStopping(false);
+      if (run !== generation.current || jobRef.current !== id) return;
+      if (!cancelled) {
+        showError("Stop was not confirmed. Check progress and try Stop again.");
+        return;
+      }
+      clearError();
       jobRef.current = null;
       sessionStorage.removeItem("job-" + user.id);
     }
@@ -655,7 +673,7 @@ function Workspace({ reset }) {
                     aria-label={activityOpen ? "Collapse agent activity" : "Expand agent activity"}
                   >
                     <span className="activity-toggle-label">Agent activity</span>
-                    {isRunning && <Elapsed started={started} />}
+                    {stopping ? <span role="status">Stopping…</span> : isRunning && <Elapsed started={started} />}
                     <span className="activity-summary">
                       {steps.length === 0 ? (
                         isRunning ? "Starting…" : "No activity yet"
@@ -702,7 +720,7 @@ function Workspace({ reset }) {
                     <div className="eyebrow">Follow-up</div>
                     {followUps.map((turn, i) => (
                       <div key={i} className={turn.role === "user" ? "followup-q" : "followup-a markdown-body"}>
-                        {turn.content}
+                        {turn.role === "user" ? turn.content : <ReactMarkdown skipHtml components={{img: () => null}}>{turn.content}</ReactMarkdown>}
                       </div>
                     ))}
                     {followUpLoading && <div className="followup-a">Thinking…</div>}

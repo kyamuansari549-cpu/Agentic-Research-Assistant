@@ -68,5 +68,5 @@ def providers(monkeypatch):
         ),
     )
     monkeypatch.setattr(critic, "call_llm", Mock(return_value="VERDICT: APPROVE\nFEEDBACK: None"))
-    monkeypatch.setattr(follow_up, "call_llm", Mock(return_value="The second panel reached 22%."))
+    monkeypatch.setattr(follow_up, "call_llm", Mock(return_value="The second panel reached 22% [S1]."))
     return records

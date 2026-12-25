@@ -30,8 +30,9 @@ export async function fetchMe() {
   }
 }
 
-export async function fetchReports() {
-  const res = await fetch(`${API_BASE}/api/reports`, { headers: authHeaders() });
+export async function fetchReports(search = "", before = "") {
+  const params = new URLSearchParams({ search, before });
+  const res = await fetch(`${API_BASE}/api/reports?${params}`, { headers: authHeaders() });
   if (!res.ok) throw new Error("Failed to load history");
   return res.json();
 }
@@ -86,7 +87,7 @@ export async function startResearch(query, options) {
 export function cancelResearch(id) {
   return fetch(`${API_BASE}/api/research/${encodeURIComponent(id)}`, {
     method: "DELETE", headers: authHeaders(),
-  }).catch(() => {});
+  }).then(async res => res.ok && (await res.json()).cancelled === true).catch(() => false);
 }
 
 // The API only writes one JSON data line per event. Use authenticated fetch
