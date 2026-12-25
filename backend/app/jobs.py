@@ -227,6 +227,7 @@ async def worker():
 
 
 async def events(job_id, user_id, row):
+    delay = 0.5
     previous = []
     heartbeat = time.monotonic()
     owner = None
@@ -238,6 +239,7 @@ async def events(job_id, user_id, row):
         owner = row["owner"]
         for step in steps[len(previous) :]:
             yield {"event": "agent_step", "data": json.dumps(step)}
+        delay = 0.5 if steps != previous else min(3, delay * 1.4)
         previous = steps
         if row["state"] == "done":
             report = await asyncio.to_thread(db.get_report, user_id, row["report_id"])
@@ -262,5 +264,5 @@ async def events(job_id, user_id, row):
         if time.monotonic() - heartbeat >= 12:
             yield None
             heartbeat = time.monotonic()
-        await asyncio.sleep(0.8)
+        await asyncio.sleep(delay)
         row = await asyncio.to_thread(read, job_id, user_id)

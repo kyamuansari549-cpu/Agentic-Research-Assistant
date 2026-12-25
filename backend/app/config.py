@@ -38,6 +38,7 @@ class Settings(BaseSettings):
 
     # --- Database (Supabase Postgres) ---
     database_url: str = "sqlite:///data.db"
+    db_pool_size: int = Field(5, ge=1, le=50)
     shared_state: bool = False
     max_run_usd: float | None = Field(None, gt=0, allow_inf_nan=False)
     # Upper bounds per attempted request, including hidden tokens and provider fees.
