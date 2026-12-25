@@ -1,3 +1,4 @@
+import RelatedPapers from "./RelatedPapers";
 import { accessSummary, linkLabels, reportExport } from "../reportExport";
 import { EvidenceOverview, ClaimReview } from "./EvidenceReview";
 import { references } from "../references";
@@ -34,7 +35,7 @@ function slugify(text, seen) {
   return slug;
 }
 
-export default function ReportView({ onRefresh, reportId, report, metadata = {}, chartPath }) {
+export default function ReportView({ onPaper, onRefresh, reportId, report, metadata = {}, chartPath }) {
   const [edits, setEdits] = useState({});
   const [notes, setNotes] = useState(metadata.notes || []);
   const [quote, setQuote] = useState("");
@@ -314,6 +315,7 @@ export default function ReportView({ onRefresh, reportId, report, metadata = {},
         </details>}
         <p>Check the original sources before using important claims.</p>
       </details>}
+      <RelatedPapers papers={metadata.related_papers ?? evidence.filter(s => s.source_type === "paper" || s.pdf_url)} onPaper={onPaper} />
       {evidence.length > 0 && <section className="sources">
         <h3>Source passages</h3>
         {evidence.map(s => <details id={"passage-" + s.id} key={s.id}>

@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from app import db
 from app.config import settings
 from app.tools.evidence import public_link
+from app.tools.related import paper_link, public_papers
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ def policy(query, options):
         return None
     for public, hours in settings.report_cache_public_questions.items():
         if normalize(public) == text and 0 < hours <= 2160:
-            data = json.dumps([settings.report_cache_version, text, options, hours], sort_keys=True)
+            data = json.dumps(["papers-v1", settings.report_cache_version, text, options, hours], sort_keys=True)
             return hashlib.sha256(data.encode()).hexdigest(), hours * 3600
     return None
 
@@ -64,6 +65,8 @@ def snapshot(result):
     ):
         return None
     evidence = [{k: s[k] for k in ("id", "title", "passage", "url")} for s in result["evidence"]]
+    for item, source in zip(evidence, result["evidence"]):
+        item["pdf_url"] = paper_link(source.get("pdf_url"))
     ids = {s["id"] for s in evidence}
     if not set(result["cited"]) <= ids or any(
         not public_link(s["url"])
@@ -97,6 +100,7 @@ def snapshot(result):
         approved=True,
         review_status="approved",
         evidence=evidence,
+        related_papers=public_papers(result.get("related_papers", [])),
         cited=result["cited"],
         coverage={"overall_coverage": "sufficient"},
         quality=quality,

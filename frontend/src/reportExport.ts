@@ -1,5 +1,6 @@
 type Link = {id: string; link_status?: string};
 type Metadata = {
+  related_papers?: {title:string; url:string; pdf_url?:string}[];
   review_status?: string;
   critic_feedback?: string;
   evidence?: Link[];
@@ -85,5 +86,12 @@ export function reportExport(report: string, metadata: Metadata) {
   const header = notices.filter(Boolean).map(value =>
     "> " + value.replace(/[\r\n]+/g, " ").replace(/[<>\[\]]/g, "")).join("\n>\n");
   const body = lines.filter((_, i) => !empty.has(i)).join("\n").trim();
-  return {omitted, links, summary, incomplete, markdown: header + "\n\n" + body};
+  const papers = (metadata.related_papers || []).filter(p => /^https:\/\/[^\s()<>]+$/.test(p.url))
+    .map(p => {
+      const title = p.title.replace(/[\r\n<>\[\]\\]/g, " ");
+      const pdf = p.pdf_url && /^https:\/\/[^\s()<>]+$/.test(p.pdf_url) ? " · [PDF](" + p.pdf_url + ")" : "";
+      return "- [" + title + "](" + p.url + ")" + pdf;
+    });
+  const appendix = papers.length ? "\n\n## Related Research Papers\n\n" + papers.join("\n") : "";
+  return {omitted, links, summary, incomplete, markdown: header + "\n\n" + body + appendix};
 }

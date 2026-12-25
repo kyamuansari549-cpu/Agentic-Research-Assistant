@@ -250,12 +250,22 @@ def test_workspace(user, providers, monkeypatch, tmp_path):
         options = dict(mode="deep", scope="all", format="report")
         key, ttl = report_cache.policy(question, options)
         with db.get_conn() as conn:
-            report_cache.store(conn.cursor(), key, ttl, approved(), time.time())
+            result = approved()
+            result["related_papers"] = [dict(title="Battery study", url="https://example.org/study",
+                                              pdf_url="https://example.org/study.pdf", authors=["Author"], year=2025)]
+            report_cache.store(conn.cursor(), key, ttl, result, time.time())
         calls = planner.call_llm.call_count
         page.locator(".composer textarea").fill(question)
         page.locator(".composer textarea").press("Enter")
         expect(page.locator(".cache-info")).to_contain_text("No new model calls")
         assert planner.call_llm.call_count == calls
+        expect(page.locator(".papers")).to_contain_text("Battery study")
+        page.route("https://example.org/study.pdf", lambda route: route.fulfill(
+            path=str(tmp_path / "sample.pdf"), headers={"Access-Control-Allow-Origin": "*"}))
+        page.get_by_text("Chat with paper", exact=True).click()
+        expect(page.locator(".pdf-filename")).to_contain_text("Battery study.pdf")
+        page.get_by_role("button", name="Research", exact=True).click()
+        expect(page.locator(".cache-info")).to_be_visible()
         with page.expect_request("**/api/research") as request:
             page.get_by_text("Generate fresh report", exact=True).click()
         assert request.value.post_data_json == dict(query=question, force_refresh=True, **options)

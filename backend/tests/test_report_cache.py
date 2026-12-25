@@ -217,3 +217,31 @@ def test_warm_delivery():
     print(
         f"SQLite enqueue + read + load (100 hits) median {median(times):.2f} ms, p95 {sorted(times)[94]:.2f} ms"
     )
+
+
+def test_relevant_papers_and_cache():
+    from app.tools.related import related_papers
+
+    paper = dict(title="Sodium-ion batteries in electric vehicles", authors=["Researcher"],
+                 year=2024, citations=13, url="http://arxiv.org/abs/1706.03762",
+                 abstract="We evaluate sodium-ion batteries in electric vehicles under different charging conditions.")
+    state = dict(query=QUERY, papers=[paper, paper], options=OPT)
+    papers = related_papers(state)
+    assert len(papers) == 1 and papers[0]["citations"] == 13
+    assert papers[0]["pdf_url"] == "https://arxiv.org/pdf/1706.03762"
+    assert not related_papers(dict(state, options={"scope":"web"}))
+    result = approved()
+    result["related_papers"] = papers
+    result["evidence"][0]["pdf_url"] = papers[0]["pdf_url"]
+    cached = json.loads(cache.snapshot(result))
+    assert cached["related_papers"] == papers
+    assert cached["evidence"][0]["pdf_url"] == papers[0]["pdf_url"]
+
+
+@pytest.mark.parametrize("url", [None, "javascript:alert(1)", "https://localhost/file.pdf",
+                                  "https://example.org/doc?token=secret"])
+def test_publisher_only(url):
+    from app.tools.related import public_papers
+
+    papers = public_papers([dict(url="https://example.org/article", title="Study", pdf_url=url)])
+    assert papers[0]["pdf_url"] == ""

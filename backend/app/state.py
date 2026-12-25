@@ -23,6 +23,7 @@ class AgentState(TypedDict, total=False):
 
     # researcher output
     sources: list[str]
+    related_papers: list[dict]
     papers: list[dict]  # real papers from paper_search (title/authors/venue/year/abstract/pdf)
     retrieval_metrics: dict
     coverage: dict

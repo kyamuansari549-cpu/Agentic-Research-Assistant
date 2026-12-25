@@ -166,3 +166,10 @@ mark {background:#eac35655;color:inherit;}
 .source-access { margin: 12px 0; color: var(--text-2); font-size: .9rem; line-height: 1.5; }
 .source-access summary { color: var(--accent-strong); cursor: pointer; }
 .source-access p { margin: .5rem 0; }
+
+.papers {margin:2rem 0; overflow-wrap:anywhere}
+.papers article {border-top:1px solid color-mix(in srgb,currentColor 16%,transparent); padding:1rem 0; line-height:1.55}
+.papers small {display:block; margin:.25rem 0}
+.papers p,.paper-links {font-size:.93rem}
+.paper-links {display:flex; gap:1rem; flex-wrap:wrap; align-items:center; margin-top:.7rem}
+.paper-links a {color:inherit; text-underline-offset:4px}

@@ -42,3 +42,12 @@ test("exports distinguish missing links, restrictions and uncited pages", () => 
   expect(second.incomplete).toBe(true);
   expect(second.markdown).toContain("404");
 });
+
+test("related reading includes public PDF links and excludes unsafe URLs", () => {
+  const result = reportExport("Report", {related_papers: [
+    {title:"Study", url:"https://example.org/study", pdf_url:"https://example.org/study.pdf"},
+    {title:"Other", url:"https://example.org/other", pdf_url:"javascript:bad"},
+  ]});
+  expect(result.markdown).toContain("[PDF](https://example.org/study.pdf)");
+  expect(result.markdown).not.toContain("javascript:");
+});

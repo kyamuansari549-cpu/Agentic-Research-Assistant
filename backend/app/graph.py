@@ -9,6 +9,7 @@ from app.agents.researcher import researcher_node
 from app.agents.writer import writer_node
 from app.state import AgentState
 from app.tools.evidence import check_draft, extract_claims, render_citations, unsupported_claim_ids
+from app.tools.related import related_papers
 from app.tools.sections import empty_sections, omit_empty
 from app.tools.verification import evidence_summary
 
@@ -94,6 +95,7 @@ def finalize_node(state: AgentState) -> dict:
     return {
         "options": state.get("options", {}),
         "chart_summary": state.get("code_output") if state.get("chart_path") else None,
+        "related_papers": related_papers(state),
         "final_report": render_citations(draft, state.get("evidence", [])),
         "chart_path": state.get("chart_path"),
         "review_status": status,
