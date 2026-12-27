@@ -707,7 +707,7 @@ function Workspace({ reset }) {
 
                 {report && (
                   <Rise className="convo-block" delay={0.1}>
-                    <ReportView onPaper={file => {
+                    <ReportView title={submittedQuery} onPaper={file => {
                       if (file) setPendingPdf(file);
                       goToPage("pdf-chat");
                     }} onRefresh={() => runResearch(submittedQuery, {...metadata.options, force_refresh:true})} key={activeReportId} reportId={activeReportId} report={report} metadata={metadata} chartPath={chartPath} />

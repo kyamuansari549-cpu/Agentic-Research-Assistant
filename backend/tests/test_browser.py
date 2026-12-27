@@ -144,10 +144,53 @@ def test_workspace(user, providers, monkeypatch, tmp_path):
             "href", "https://example.test/study"
         )
         expect(page.locator(".source-access summary")).to_contain_text("1 unconfirmed")
+        trigger = page.locator(".reader-actions button").filter(has_text="Export")
+        trigger.click()
         download = page.get_by_role("link", name="Markdown", exact=True).get_attribute("href")
         exported = unquote(download.split(",", 1)[1])
         assert "Draft · needs review" in exported and "Missing independent replication" in exported
         assert "S1 · Link not checked" in exported
+        import zipfile
+        from xml.etree import ElementTree
+
+        for name, ext in [("Microsoft Word","docx"),("PowerPoint","pptx"),("LaTeX","tex"),
+                          ("BibTeX","bib"),("RIS","ris"),("APA 7","txt"),("IEEE","txt"),
+                          ("MLA","txt"),("Chicago","txt")]:
+            if not page.locator(".export-list").is_visible():
+                trigger.click()
+            with page.expect_download() as pending:
+                page.locator(".export-list button").filter(has_text=name).click()
+            file = pending.value
+            assert file.suggested_filename.endswith("." + ext)
+            if ext in {"docx","pptx"}:
+                with zipfile.ZipFile(file.path()) as archive:
+                    texts = ["".join(ElementTree.fromstring(archive.read(n)).itertext())
+                             for n in archive.namelist() if n.endswith(".xml")]
+                    assert "22%" in " ".join(texts)
+            else:
+                assert "example.test/study" in file.path().read_text(encoding="utf8")
+        page.evaluate("""() => {
+          const append = document.body.append.bind(document.body);
+          document.body.append = node => {
+            append(node);
+            if (node.tagName === "IFRAME") {
+              document.body.append = append;
+              node.contentWindow.print = () => { window.printLayout = node.contentDocument.body.innerHTML; };
+            }
+          };
+        }""")
+        trigger.click()
+        page.locator(".export-list button").filter(has_text="Print / PDF").click()
+        page.wait_for_function("Boolean(window.printLayout)")
+        preview = browser.new_page()
+        preview.set_content(page.evaluate("window.printLayout"))
+        import io
+
+        from pypdf import PdfReader
+        pdf = PdfReader(io.BytesIO(preview.pdf()))
+        assert len(pdf.pages) >= 2
+        assert "22%" in " ".join(p.extract_text() for p in pdf.pages)
+        preview.close()
         page.locator(".sources summary").click()
         expect(page.locator(".sources details p")).to_contain_text("22%")
         page.locator(".claim-map > summary").click()

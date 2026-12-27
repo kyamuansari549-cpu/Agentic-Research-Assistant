@@ -1,7 +1,7 @@
 import RelatedPapers from "./RelatedPapers";
 import { accessSummary, linkLabels, reportExport } from "../reportExport";
 import { EvidenceOverview, ClaimReview } from "./EvidenceReview";
-import { references } from "../references";
+import ExportMenu from "./ExportMenu";
 import { saveNotes } from "../api";
 import { useMemo, useState, useRef, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
@@ -35,7 +35,7 @@ function slugify(text, seen) {
   return slug;
 }
 
-export default function ReportView({ onPaper, onRefresh, reportId, report, metadata = {}, chartPath }) {
+export default function ReportView({ title, onPaper, onRefresh, reportId, report, metadata = {}, chartPath }) {
   const [edits, setEdits] = useState({});
   const [notes, setNotes] = useState(metadata.notes || []);
   const [quote, setQuote] = useState("");
@@ -167,11 +167,8 @@ export default function ReportView({ onPaper, onRefresh, reportId, report, metad
         {!sample && <div className="reader-actions no-print">
           <button onClick={() => setFocus(!focus)}>{focus ? "Exit focus" : "Focus"}</button>
           <button onClick={copyReport}>Copy</button>
-          <a download="research-report.md" href={"data:text/markdown;charset=utf-8," + encodeURIComponent(exported.markdown)}>Markdown</a>
-          {evidence.some(s => cited.includes(s.id) && s.link_status !== "missing") && ["bib","ris"].map(format => <a key={format} download={"sources." + format}
-            href={"data:text/plain;charset=utf-8," + encodeURIComponent(references(evidence,cited,format))}>
-            {format === "bib" ? "BibTeX" : "RIS"}</a>)}
-          <button onClick={() => window.print()}>Print / PDF</button>
+          <ExportMenu title={title} markdown={exported.markdown} evidence={evidence} cited={cited}
+            chart={chartPath} onMessage={setMessage} />
         </div>}
       </div>
       {metadata.delivery_type === "cached" && <aside className="cache-info">

@@ -173,3 +173,16 @@ mark {background:#eac35655;color:inherit;}
 .papers p,.paper-links {font-size:.93rem}
 .paper-links {display:flex; gap:1rem; flex-wrap:wrap; align-items:center; margin-top:.7rem}
 .paper-links a {color:inherit; text-underline-offset:4px}
+
+.reader-actions .export-list {
+  position:fixed; inset:auto; margin:0; width:min(275px,calc(100vw - 16px));
+  max-height: min(78dvh,650px); padding:8px; border:1px solid var(--border-2);
+  border-radius:16px; color:var(--text); background:var(--bg-2); overflow:auto;
+  box-shadow:0 14px 48px #0004; overscroll-behavior:contain;
+}
+.reader-actions .export-list :is(button,a) {display:flex;justify-content:space-between;align-items:center;width:100%;padding:8px 10px;border:none;color:inherit;font-size:14px;text-decoration:none}
+.export-list strong {display:block; padding:10px 10px 5px; color:var(--accent-strong); font-size:11px; text-transform:uppercase; letter-spacing:.1em}
+.export-list :is(label,p) {display:block; margin:6px 10px; font-size:12px; line-height:1.5; color:var(--text-2)}
+.export-list small {color:var(--text-2); font-family:monospace}
+.export-list input {accent-color:var(--accent)}
+.export-list button:disabled {opacity:.5}
