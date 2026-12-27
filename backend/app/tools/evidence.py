@@ -279,7 +279,26 @@ def _off_topic_product(query, title):
             and ACCESSORIES.search(title))
 
 
+_GENERIC = content_terms(
+    "compare comparison scope scoping future prospects outlook trends research papers review studies analysis impact "
+    "opportunities challenges development latest current year data official career jobs market technology policy"
+)
+
+
+def topic_match(query, text):
+    """Years and generic search modifiers cannot establish subject relevance."""
+    anchors = {t for t in content_terms(query) - _GENERIC if not t.isdigit()}
+    if not anchors:
+        return True
+    terms = content_terms(text)
+    if anchors & {"agricultur", "agricultural"}:
+        anchors.update({"agricultur", "agricultural", "farm", "crop", "agribusiness"})
+    return bool(anchors & terms)
+
+
 def _matches_focus(query, text):
+    if not topic_match(query, text):
+        return False
     # Distinguish upper-atmosphere depletion from surface air quality.
     if re.search(r"\b(ozone[- ]layer|stratospheric ozone|ozone depletion|ozone hole)\b", query, re.IGNORECASE):
         return bool(re.search(
@@ -877,6 +896,15 @@ def check_draft(draft, evidence, *, heading_only=False):
         if problem:
             problems.append(f"Claim {cid} {problem}")
         reference = " ".join(str(registry[key].get("passage") or "") for key in ids)
+        if numbers(text) and re.search(r"\bmarket (?:size|value|growth|revenue)\b", text, re.IGNORECASE):
+            global_scope = re.search(r"\b(global|worldwide)\b", text, re.IGNORECASE)
+            if not any(
+                re.search(r"\b(market|revenue|sales)\b", passage, re.IGNORECASE)
+                and (not global_scope or re.search(r"\b(global|worldwide|world)\b", passage, re.IGNORECASE))
+                and not numbers(text) - numbers(passage)
+                for passage in (registry[key]["passage"] for key in ids)
+            ):
+                problems.append(f"Claim {cid} needs market figures and geographic scope in the same passage.")
         if re.search(r"\d\s*(?:%|percent\b)", text, re.IGNORECASE):
             passages = [str(registry[k].get("passage") or "") for k in ids]
             complete = [p for p in passages if not numbers(text) - numbers(p)]

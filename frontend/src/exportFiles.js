@@ -91,24 +91,4 @@ export async function documentFile(type, title, rows, chart) {
     flush();
     return deck.writeFile({fileName:"research-slides.pptx"});
   }
-  const frame=document.createElement("iframe");
-  frame.style.cssText="position:fixed;width:1px;height:1px;bottom:0;left:-10px;border:0";
-  document.body.append(frame);
-  const doc=frame.contentDocument;
-  doc.title="ARA Research Report";
-  function add(tag,text){
-    const el=doc.createElement(tag);
-    el.textContent=text;
-    doc.body.append(el);
-    return el;
-  }
-  add("style","@page{margin:20mm;@bottom-right{content:counter(page)}}body{font:12pt/1.55 Georgia;overflow-wrap:anywhere}h1,h2{color:#145c53;break-after:avoid}h1{margin-top:20vh}aside{border-left:3px solid #936718;padding-left:12px}article{break-after:page}img{max-width:100%}");
-  add("h1",title);
-  add("article","ARA  /  Research Assistant  ·  "+rows[0].text);
-  for(const row of rows) add(row.kind==="heading"?"h2":row.kind==="warning"?"aside":"p",row.text);
-  if(chart?.startsWith("data:image/png;base64,")){
-    const img=add("img",""); img.src=chart; await img.decode().catch(()=>{});
-  }
-  frame.contentWindow.addEventListener("afterprint",()=>setTimeout(()=>frame.remove(),500),{once:true});
-  frame.contentWindow.print();
 }

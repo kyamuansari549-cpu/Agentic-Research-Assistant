@@ -1,7 +1,7 @@
 import {useRef, useState} from "react";
 import {bibliography, blocks, documentFile, saveFile} from "../exportFiles";
 
-export default function ExportMenu({title, markdown, evidence, cited, chart, onMessage}) {
+export default function ExportMenu({metadata, pdfMarkdown, title, markdown, evidence, cited, chart, onMessage}) {
   const menu=useRef(null);
   const trigger=useRef(null);
   const [all,setAll]=useState(false);
@@ -24,7 +24,10 @@ export default function ExportMenu({title, markdown, evidence, cited, chart, onM
     close();
     setBusy(true);
     try {
-      if(["pdf","docx","tex","pptx"].includes(type)){
+      if(type==="pdf"){
+        const {reportPdf}=await import("../reportPdf");
+        await reportPdf(title || "Research report",blocks(pdfMarkdown,[]),metadata,chart);
+      } else if(["docx","tex","pptx"].includes(type)){
         await documentFile(type,title || "Research report",blocks(markdown,evidence.filter(s=>cited.includes(s.id))),chart);
       } else {
         const ext=["bib","ris"].includes(type)?type:type.toLowerCase()+".txt";
@@ -41,7 +44,7 @@ export default function ExportMenu({title, markdown, evidence, cited, chart, onM
     <div className="export-list" popover="auto" ref={menu} role="dialog" aria-label="Export report"
       onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();close();}}}>
       <strong>Document</strong>
-      {item("Print / PDF","pdf",".pdf")}
+      {item("Download PDF","pdf",".pdf")}
       {item("Microsoft Word","docx",".docx")}
       <a download="research-report.md" onClick={close} href={"data:text/markdown;charset=utf-8,"+encodeURIComponent(markdown)}>Markdown<small aria-hidden="true">.md</small></a>
       {item("LaTeX","tex",".tex")}

@@ -169,28 +169,16 @@ def test_workspace(user, providers, monkeypatch, tmp_path):
                     assert "22%" in " ".join(texts)
             else:
                 assert "example.test/study" in file.path().read_text(encoding="utf8")
-        page.evaluate("""() => {
-          const append = document.body.append.bind(document.body);
-          document.body.append = node => {
-            append(node);
-            if (node.tagName === "IFRAME") {
-              document.body.append = append;
-              node.contentWindow.print = () => { window.printLayout = node.contentDocument.body.innerHTML; };
-            }
-          };
-        }""")
         trigger.click()
-        page.locator(".export-list button").filter(has_text="Print / PDF").click()
-        page.wait_for_function("Boolean(window.printLayout)")
-        preview = browser.new_page()
-        preview.set_content(page.evaluate("window.printLayout"))
-        import io
-
+        with page.expect_download() as pending:
+            page.locator(".export-list button").filter(has_text="Download PDF").click()
         from pypdf import PdfReader
-        pdf = PdfReader(io.BytesIO(preview.pdf()))
+        pdf = PdfReader(pending.value.path())
         assert len(pdf.pages) >= 2
+        assert "Contents" in pdf.pages[0].extract_text()
+        assert any(a.get_object().get("/A", {}).get("/URI") == "https://example.test/study"
+                   for sheet in pdf.pages for a in sheet.get("/Annots", []))
         assert "22%" in " ".join(p.extract_text() for p in pdf.pages)
-        preview.close()
         page.locator(".sources summary").click()
         expect(page.locator(".sources details p")).to_contain_text("22%")
         page.locator(".claim-map > summary").click()

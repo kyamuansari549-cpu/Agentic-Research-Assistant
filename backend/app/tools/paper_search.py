@@ -36,7 +36,7 @@ from threading import RLock
 import httpx
 
 from app.config import settings
-from app.tools.evidence import score_record
+from app.tools.evidence import score_record, topic_match
 
 TIMEOUT_SECONDS = 8  # scholarly APIs answer in 1-3s normally; don't hang on a slow one
 S2_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
@@ -289,6 +289,8 @@ def _deterministic_papers(query: str, papers: list[dict], max_keep: int) -> list
     for rank, paper in enumerate(papers):
         if not (paper.get("abstract") or "").strip():
             continue
+        if not topic_match(query, f"{paper.get('title', '')} {paper['abstract']}"):
+            continue
         result = score_record(
             {
                 "title": paper.get("title", ""),
@@ -396,7 +398,8 @@ def search_papers(query: str, max_results: int = 6) -> list[dict]:
         # OpenAlex also rescues Semantic Scholar returning only off-topic rows.
         s2_papers = _merge(s2_papers, _search_openalex(query, fetch_n))
 
-    papers = _merge(s2_papers, ax_papers)
+    papers = [p for p in _merge(s2_papers, ax_papers)
+              if topic_match(query, f"{p.get('title', '')} {p.get('abstract', '')}")]
 
     # Resolve legal PDFs for records that still lack one (DOI -> Unpaywall)
     with ThreadPoolExecutor(max_workers=4) as pool:

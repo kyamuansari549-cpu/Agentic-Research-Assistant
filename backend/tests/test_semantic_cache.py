@@ -100,7 +100,7 @@ def ttl_days(question):
         ("ttl_hours", 24),
         ("ttl_days", 1),
         ("ttl_for", None),
-        ("ttl_class", None),
+        ("ttl_class", 86400),
         ("classify_ttl", None),
     ):
         fn = getattr(semantic_cache, name, None)
@@ -133,7 +133,7 @@ def guards_allow(question):
         "is_cacheable", "guards_pass", "eligible_for_cache", "should_cache"
     )
     if combined is not None:
-        result = combined(question)
+        result = combined(question, question) if combined is semantic_cache.guards_pass else combined(question)
         if isinstance(result, (tuple, list)):  # (ok, reason)
             return bool(result[0])
         return bool(result)

@@ -93,5 +93,5 @@ export function reportExport(report: string, metadata: Metadata) {
       return "- [" + title + "](" + p.url + ")" + pdf;
     });
   const appendix = papers.length ? "\n\n## Related Research Papers\n\n" + papers.join("\n") : "";
-  return {omitted, links, summary, incomplete, markdown: header + "\n\n" + body + appendix};
+  return {omitted, links, summary, incomplete, pdfMarkdown: header + "\n\n" + body, markdown: header + "\n\n" + body + appendix};
 }

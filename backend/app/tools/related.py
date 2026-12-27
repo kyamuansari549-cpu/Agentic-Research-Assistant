@@ -26,7 +26,7 @@ def public_papers(records):
         if not pdf and re.fullmatch(r"https://arxiv.org/abs/\d{4}\.\d{4,5}(?:v\d+)?", url):
             pdf = url.replace("/abs/", "/pdf/")
         count = paper.get("citations")
-        rows.append(dict(title=paper["title"][:220], url=url, pdf_url=pdf,
+        rows.append(dict(title=paper["title"][:220], url=url, pdf_url=pdf if pdf != url else "",
                          authors=[a[:100] for a in (paper.get("authors") or [])[:6] if isinstance(a, str)],
                          year=paper.get("year"), excerpt=paper.get("excerpt", "")[:340],
                          citations=count if isinstance(count, int) and count > 0 else None))

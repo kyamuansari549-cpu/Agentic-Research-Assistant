@@ -167,7 +167,7 @@ export default function ReportView({ title, onPaper, onRefresh, reportId, report
         {!sample && <div className="reader-actions no-print">
           <button onClick={() => setFocus(!focus)}>{focus ? "Exit focus" : "Focus"}</button>
           <button onClick={copyReport}>Copy</button>
-          <ExportMenu title={title} markdown={exported.markdown} evidence={evidence} cited={cited}
+          <ExportMenu metadata={metadata} pdfMarkdown={exported.pdfMarkdown} title={title} markdown={exported.markdown} evidence={evidence} cited={cited}
             chart={chartPath} onMessage={setMessage} />
         </div>}
       </div>

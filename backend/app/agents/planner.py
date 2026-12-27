@@ -220,6 +220,17 @@ def planner_node(state: AgentState) -> dict:
         task="planner",
     )
     plan, queries = parse_plan(raw, query, limit)
+    scope = re.fullmatch(
+        r"(?:what is (?:the )?)?(?:scope of (.+?)|(.+?) scope)(?: in| for)? (20\d\d)[?. ]*",
+        query.strip(), re.IGNORECASE,
+    )
+    if scope and limit >= 2 and not re.search(r"\b(career|jobs?|market|salary|industry)\b", query, re.IGNORECASE):
+        subject = scope[1] or scope[2]
+        focus = [f"{subject} {scope[3]} {angle}" for angle in
+                 ("industry technology policy outlook official data", "career jobs education outlook")]
+        queries = (focus + queries)[:limit]
+        plan.search_queries = queries
+        plan.research_angles = focus
     angles = [
         angle
         for angle in plan.research_angles

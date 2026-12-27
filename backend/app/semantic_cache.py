@@ -37,16 +37,16 @@ _MONTHS = {
     "january", "february", "march", "april", "may", "june", "july",
     "august", "september", "october", "november", "december",
 }
-_NEWS = re.compile(r"\b(news|election|stock|share price|price of|match|tournament|war|launch date)\b", re.I)
+_NEWS = re.compile(r"\b(news|election|stock|share price|price of|match|tournament|war|launch date)\b", re.IGNORECASE)
 _TECH = re.compile(
     r"\b(iphone|android|software|app|model|gpu|cpu|chip|battery|electric vehicle|ev|"
-    r"language model|ai|smartphone|laptop|version)\b",
-    re.I,
+    r"language models?|ai|smartphone|laptop|version)\b",
+    re.IGNORECASE,
 )
 _HISTORY = re.compile(
     r"\b(history|historical|ancient|century|empire|definition|define|what is|who was|"
     r"when did|origin of|invented)\b",
-    re.I,
+    re.IGNORECASE,
 )
 
 TTL_SECONDS = {
