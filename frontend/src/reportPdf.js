@@ -24,8 +24,21 @@ export function reportPdf(title,rows,meta,chart){
     const {text}=sections.shift();
     if(text.trim()) warnings.push(text);
   }
-  const lines=sections.filter(r=>r.kind==="body" && !/^\s*\|/.test(r.text));
-  const highlights=lines.flatMap(r=>r.text.split(/(?<=[.!?])\s+/).map(text=>({text}))).filter(r=>/\[S\d+\]/.test(r.text)).slice(0,2);
+  // Move only a reviewed-in-context summary from the report, never generate
+  // new claims or promote arbitrary opening sentences during export.
+  const highlights=[];
+  if(sections[0]?.kind==="heading" && /^executive summary$/i.test(sections[0].text)){
+    const end=sections.findIndex((row,i)=>i>0 && row.kind==="heading");
+    const summary=sections.slice(1,end);
+    if(end>1 && summary.every(r=>r.kind==="body" && /\[S\d+\]/.test(r.text))
+        && summary.map(r=>r.text).join(" ").length<=650){
+      highlights.push(...summary);
+      sections.splice(0,end);
+    }
+  }
+  const checks=meta.quality?.independent_checks || [];
+  const bindings=meta.quality?.claim_bindings || [];
+  const concerns=bindings.filter(b=>checks.some(c=>c.claim_id===b.claim_id && c.verdict!=="supported"));
   const status=warnings[0]||"Research draft";
   const generated=meta.original_generated_at || meta.generated_at;
   const content=[
@@ -36,8 +49,10 @@ export function reportPdf(title,rows,meta,chart){
     {text:[generated?"Generated "+date(generated*1000):"Exported "+date(Date.now()),
       meta.options?.mode, sources.length+" cited sources",papers.length+" related papers"].filter(Boolean).join("    /    "),
       color:muted,fontSize:10,margin:[0,0,0,24]},
-    {text:"Executive summary · Report excerpts",bold:true,fontSize:14,color:teal,margin:[0,0,0,9]},
-    ...(highlights.length?highlights:lines.slice(0,1)).map(r=>({text:inline(r.text),margin:[0,0,0,9]})),
+    ...(highlights.length ? [{text:"Executive summary",bold:true,fontSize:14,color:teal,margin:[0,0,0,9]}] : []),
+    ...highlights.map(r=>({text:inline(r.text),margin:[0,0,0,9]})),
+    ...(concerns.length ? [{text:concerns.length+" findings need independent confirmation. See the review appendix.",
+      color:"#93470B",margin:[0,4,0,10]}] : []),
     {toc:{title:{text:"Contents",fontSize:14,color:teal,bold:true,margin:[0,14,0,10]},
       textStyle:{fontSize:10,color:ink},numberStyle:{color:teal,bold:true}},margin:[0,6,0,0]},
     {text:"",pageBreak:"after"}
@@ -65,7 +80,17 @@ export function reportPdf(title,rows,meta,chart){
     {text:["["+s.id+"]  ",link(s.title||s.url,s.url)],bold:true},
     {text:[s.authors?.join(", "),s.venue,s.year].filter(Boolean).join(" · "),fontSize:9,color:muted}
   ]});
-  if(warnings.length>1) content.push(heading("Review appendix"),...warnings.slice(1).map(text=>({text,margin:[0,0,0,7]})));
+  if(warnings.length>1 || concerns.length || status!=="Reviewed report"){
+    content.push(heading("Review appendix"),...warnings.slice(1).map(text=>({text,margin:[0,0,0,7]})));
+    if(!concerns.length && warnings.length<=1) content.push({text:status});
+    for(const claim of concerns){
+      const check=checks.find(c=>c.claim_id===claim.claim_id);
+      content.push({margin:[0,7,0,6],stack:[
+        {text:[claim.claim_id+"   ",claim.text,...claim.sources.map(s=>link(" ["+s.id+"]",urls.get(s.id)))],bold:true},
+        {text:check.reason || "Independent support was inconclusive.",fontSize:10,color:muted}
+      ]});
+    }
+  }
   const doc={info:{title,author:"ARA"},pageSize:"A4",pageMargins:[54,60,54,58],content,
     defaultStyle:{fontSize:11,lineHeight:1.32,color:ink},
     header:n=>n===1?null:{text:"ARA     /     RESEARCH REPORT",fontSize:9,bold:true,color:teal,margin:[54,25]},

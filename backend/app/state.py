@@ -29,7 +29,7 @@ class AgentState(TypedDict, total=False):
     coverage: dict
     search_rounds: int
     verification_queries: list[str]
-    approved_review: dict[str, str]
+    approved_review: dict
     verify_enabled: bool
     verification_sources: list[dict]
     author_provider: str

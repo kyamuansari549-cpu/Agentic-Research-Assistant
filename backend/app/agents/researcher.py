@@ -14,6 +14,7 @@ from app.tools.evidence import (
     assess_coverage,
     canonical_url,
     eligible_for_research,
+    evidence_priority,
     score_record,
     select_evidence,
 )
@@ -82,11 +83,9 @@ def _merge_previous(previous, new_evidence, query, angles, entities, limit, cite
     for item in [*previous, *new_evidence]:
         scored = score_record(item, query, angles, entities)
         if scored["score"] >= 0.08 and not scored["dictionary_like"]:
-            ranked.append((scored["score"], item))
+            ranked.append((evidence_priority({**item, "relevance_score": scored["score"]}), scored["score"], item))
     # Apply the same authority bonus used in initial evidence selection.
-    for score, source in sorted(
-        ranked, key=lambda pair: pair[0] + 0.1 * pair[1].get("authority_score", 0), reverse=True
-    ):
+    for _, score, source in sorted(ranked, key=lambda pair: pair[0], reverse=True):
         if len(merged) >= limit:
             break
         url = canonical_url(source["url"])
@@ -139,8 +138,8 @@ def researcher_node(state: AgentState) -> dict:
     institutions = [name for name in plan.get("institutions", [])
                     if re.fullmatch(r"[\w &.-]{2,70}", name)]
     verify = mode in {"deep", "academic"} and bool(
-        institutions or domains(query) or re.search(r"science|biology|chemistry|physics|environment|energy|medical|economic",
-                                    str(plan.get("domain", "")), re.IGNORECASE))
+        state.get("verify_enabled") or institutions or domains(query) or plan.get("domain")
+        or plan.get("required_evidence") or plan.get("risk_level") == "high")
     trusted = domains(query)
     verify_web = verify and scope != "papers" and not revision
     if verify_web and LAYER.search(query):
@@ -155,8 +154,9 @@ def researcher_node(state: AgentState) -> dict:
             "Montreal Protocol assessment site:noaa.gov OR site:unep.org OR site:wmo.int"
         )
     elif verify_web:
-        web_queries.append(query[:180] + " " + " ".join(institutions[:1]) + " scientific assessment " +
-                           " OR ".join("site:" + d for d in trusted[:3]))
+        # Keep the original query and complement it with a primary-source search.
+        primary = " ".join([query[:180], *institutions[:1], "original data findings methodology"])
+        web_queries.append((primary + " " + " OR ".join("site:" + d for d in trusted[:3])).strip())
     papers = [] if scope == "web" else state.get("papers")
     # Papers-only critic SEARCH must retrieve again; ordinary revision with
     # existing papers does not repeat the same paper query.
@@ -175,8 +175,8 @@ def researcher_node(state: AgentState) -> dict:
         independent = None
         if verify_web:
             independent = pool.submit(copy_context().run, _safe_search,
-                query[:220] + " mechanisms evidence uncertainty " +
-                (" OR ".join("site:" + d for d in trusted) or "site:edu OR site:gov"),
+                query[:220] + " independent evidence limitations " +
+                (" OR ".join("site:" + d for d in trusted) or " ".join(institutions[1:3]) or "research institute"),
                 10, "verification")
         paper_futures = []
         if fetch_papers:
@@ -287,6 +287,8 @@ def researcher_node(state: AgentState) -> dict:
     elif revision:
         search_rounds += 1
 
+    metrics["accepted"] = len(evidence)
+    metrics["domains"] = len({s["domain"] for s in evidence if s.get("domain")})
     metrics["coverage"] = coverage["overall_coverage"]
     metrics["missing_angles"] = coverage["missing_angles"]
     return {

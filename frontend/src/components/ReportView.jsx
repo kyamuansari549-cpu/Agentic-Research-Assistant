@@ -207,8 +207,9 @@ export default function ReportView({ title, onPaper, onRefresh, reportId, report
           <ClaimReview row={quality.verification?.find(r => r.id === c.claim_id)}
             check={quality.independent_checks?.find(r => r.claim_id === c.claim_id)} />
           {quality.causal_checks?.filter(r => r.claim_id === c.claim_id).map(r =>
-            <p key={r.source}>Causal claim · {r.source} · {r.verdict === "supported" ? "Model found a supporting quote" :
-              r.verdict === "unsupported" ? "Direct support missing" : "Unconfirmed"}</p>)}
+            <p key={r.source}>{r.kind === "material" ? "Direct citation" : "Causal claim"} · {r.source} · {r.verdict === "supported" ? "Model found a supporting quote" :
+              r.verdict === "unsupported" ? "Direct support missing" : "Unconfirmed"}
+              {r.quote && <q style={{display:"block"}}>{r.quote}</q>}</p>)}
           <div className="evidence-pair">
             <div><strong>Cited evidence</strong>
               {c.sources.map((s, i) => <blockquote key={i}><button className="copy-btn" onClick={() => openSource(s.id)}>Open {s.id}</button> {s.excerpt}

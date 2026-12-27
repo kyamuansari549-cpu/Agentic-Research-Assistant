@@ -8,7 +8,7 @@ from contextvars import copy_context
 
 from app.config import settings
 from app.tools.corroboration import crosscheck, recovery_queries
-from app.tools.evidence import extract_claims, source_block
+from app.tools.evidence import extract_claims, source_block, unsupported_claim_ids
 from app.tools.grounding import LAYER
 from app.tools.llm import call_llm
 from app.tools.review import direct_definition, numbered
@@ -140,8 +140,7 @@ def critic_node(state):
     # corrected version once, including all material claims and conflicts.
     if (issues and count == 0 and settings.max_revision_cycles > 0
             and state.get("options", {}).get("mode") != "quick"
-            and any("contrary cost evidence" in i or "full charging range" in i
-                    or "beyond the study design" in i or "beyond the cited population" in i for i in issues)):
+            and unsupported_claim_ids([i for i in issues if i.startswith("Claim ")], {})):
         locations = {c["claim_id"]: c["line"] for c in extract_claims(state["draft_report"])}
         return dict(review_status="needs_review", approved=False, revision_count=1,
                     search_needed=False, verification_queries=[], review_actions=[],
@@ -210,13 +209,24 @@ def critic_node(state):
         review_key = hashlib.sha256(prompt.encode()).hexdigest()
         cached = state.get("approved_review") or {}
         reuse = state.get("verification_queries") and cached.get("key") == review_key
+        # No re-check of unchanged, fully supported direct pairs on a search-only retry.
+        # Unsupported, incomplete and changed evidence always get a fresh pass.
+        previous_pairs = cached.get("direct") or []
         with ThreadPoolExecutor(max_workers=2) as pool:
             pair_review = None
             # An uncited sentence elsewhere must not prevent detecting unsupported
             # causal citations while there is still time to repair them.
-            if state.get("options", {}).get("mode") != "quick":
-                pair_review = pool.submit(copy_context().run, check_causal_claims, claims, evidence)
-            future = pool.submit(copy_context().run, crosscheck, state)
+            if (reuse and previous_pairs and cached.get("author") == state.get("author_provider")
+                    and all(row["verdict"] == "supported" for row in previous_pairs)):
+                causal = previous_pairs
+            elif state.get("options", {}).get("mode") != "quick":
+                pair_review = pool.submit(copy_context().run, check_causal_claims, claims, evidence,
+                                          state.get("author_provider", ""))
+            future = pool.submit(copy_context().run, crosscheck, {
+                **state, "verify_enabled": state.get("verify_enabled") or bool(
+                    state.get("author_provider") and state.get("options", {}).get("mode") in {"deep", "academic"}
+                ),
+            })
             try:
                 result = (cached["response"] if reuse else
                           call_llm(SYSTEM_PROMPT, prompt, temperature=0.0, task="critic"))
@@ -229,7 +239,8 @@ def critic_node(state):
                 for item in causal:
                     if item["verdict"] == "unsupported":
                         cid, sid = item["claim_id"], item["source"]
-                        issues.append(f"Claim {cid} lacks direct causal support from [{sid}]. "
+                        kind = "causal " if item.get("kind", "causal") == "causal" else ""
+                        issues.append(f"Claim {cid} lacks direct {kind}support from [{sid}]. "
                                       "Narrow it to what the passage says or remove it.")
                         edit_lines.add(locations[cid])
         parsed = _parse_critic(result)
@@ -308,7 +319,7 @@ def critic_node(state):
         approved = False
         status = "verification_incomplete"
         if unconfirmed:
-            issues.append("Unconfirmed causal citations: " + ", ".join(unconfirmed))
+            issues.append("Unconfirmed direct citations: " + ", ".join(unconfirmed))
         if omitted:
             issues.append("Missing sections: " + ", ".join(omitted))
         if omitted_claims:
@@ -333,7 +344,9 @@ def critic_node(state):
     else:
         status = "needs_review"
     return {
-        "approved_review": {"key": review_key, "response": result} if verdict == "APPROVE" else {},
+        "approved_review": {
+            "key": review_key, "response": result, "direct": causal, "author": state.get("author_provider"),
+        } if verdict == "APPROVE" else {},
         "verification_queries": targeted,
         "edit_lines": sorted(edit_lines),
         "review_actions": actions,

@@ -13,6 +13,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from app.tools.claim_context import context_issue
 from app.tools.grounding import scope_issue
 from app.tools.sections import empty_sections
 
@@ -152,7 +153,7 @@ def eligible_for_research(record):
     host = _domain(url).rstrip(".")
     social = ("linkedin.com", "facebook.com", "instagram.com", "tiktok.com",
               "substack.com", "twitter.com", "x.com", "reddit.com", "medium.com", "blogspot.com")
-    return not (any(host == s or host.endswith("." + s) for s in social)
+    return not (host.startswith(("blog.", "blogs.")) or any(host == s or host.endswith("." + s) for s in social)
                 or re.search(r"/(?:opinion|op-eds?|blogs?|sponsored|advertorial|press-releases-paid)(?:/|$)", urlsplit(url).path, re.IGNORECASE)
                 or re.match(r"^(?:opinion|op-ed|sponsored|advertorial|paid content)\s*[:|]", title, re.IGNORECASE))
 
@@ -162,7 +163,7 @@ def _authority(domain: str, record: dict) -> float:
         domain.endswith("." + item) for item in AUTHORITY_DOMAINS
     ):
         return 1.0
-    if domain.endswith((".gov", ".mil", ".edu", ".ac.in", ".gov.in", ".nic.in")):
+    if domain.endswith((".gov", ".mil", ".edu", ".nic.in")) or re.search(r"\.(?:ac|gov|edu)\.[a-z]{2}$", domain):
         return 0.9
     if record.get("doi") or record.get("arxiv_id") or record.get("venue"):
         return 0.75
@@ -214,7 +215,7 @@ def score_record(record: dict, query: str, angles=(), entities=()) -> dict:
     query_cov = coverage(query_terms)
     angle_cov = coverage(angle_terms)
     entity_cov = coverage(entity_terms)
-    title_cov = coverage(wanted)
+    title_cov = len(wanted & title_terms) / max(1, len(wanted))
     folded_query = " ".join(tokenize(query))
     phrase = float(
         bool(
@@ -241,7 +242,7 @@ def score_record(record: dict, query: str, angles=(), entities=()) -> dict:
         0.42 * query_cov
         + 0.18 * angle_cov
         + 0.14 * entity_cov
-        + 0.12 * title_cov
+        + 0.04 * title_cov + 0.08 * coverage(wanted)
         + 0.06 * phrase
         + 0.04 * provider_signal
         + 0.04 * authority + 0.15 * (authority - 0.35)
@@ -341,6 +342,13 @@ def _shingles(text: str, size: int = 5) -> set[tuple[str, ...]]:
 def _near_duplicate(left: str, right: str) -> bool:
     a, b = _shingles(left), _shingles(right)
     return bool(a and b and len(a & b) / len(a | b) >= 0.72)
+
+
+def evidence_priority(source):
+    """Prefer comparable first-party evidence without bypassing topic checks."""
+    score = source["relevance_score"]
+    authority = source.get("authority_score", 0)
+    return score + 0.18 * authority + 0.06 * bool(source.get("doi") and source.get("source_type") == "paper")
 
 
 def select_evidence(records, query=None, angles=(), entities=(), limit=24):
@@ -445,10 +453,7 @@ def select_evidence(records, query=None, angles=(), entities=(), limit=24):
         )
 
     if query:
-        candidates.sort(key=lambda source: (
-            source["relevance_score"] + 0.1 * source["authority_score"]
-            + 0.05 * bool(source["doi"] and source["source_type"] == "paper")
-        ), reverse=True)
+        candidates.sort(key=evidence_priority, reverse=True)
         selected, domain_counts = [], {}
         for candidate in candidates:
             domain = candidate["domain"]
@@ -480,6 +485,14 @@ def collect(records, query=None, angles=(), entities=(), limit=24):
     return evidence
 
 
+def publisher_key(url):
+    host = (urlsplit(url or "").hostname or "").lower().rstrip(".")
+    labels = host.split(".")
+    return ".".join(
+        labels[-3:] if host.endswith((".gov.uk", ".gov.in", ".ac.uk", ".com.au", ".edu.au", ".ac.in", ".co.uk", ".co.in", ".org.uk")) else labels[-2:]
+    )
+
+
 def assess_coverage(angles, evidence, query=""):
     angle_list = [str(angle).strip() for angle in (angles or []) if str(angle).strip()]
     if not angle_list and query:
@@ -497,14 +510,18 @@ def assess_coverage(angles, evidence, query=""):
             overlap = len(terms & source_terms)
             if terms and overlap * 2 >= len(terms):
                 supporting.append(source["id"])
+        # Repeated pages from a single publisher do not constitute broad coverage.
+        publishers = {publisher_key(s.get("url", "")) or s["id"]
+                      for s in evidence if s["id"] in supporting}
         coverage = (
-            "sufficient" if len(supporting) >= 2 else "partial" if supporting else "missing"
+            "sufficient" if len(publishers) >= 2 else "partial" if supporting else "missing"
         )
         rows.append(
             {
                 "angle_id": f"a{index + 1}",
                 "question": angle,
                 "supporting_source_ids": supporting,
+                "publisher_count": len(publishers),
                 "coverage": coverage,
                 "conflicts": [],
                 "missing_information": [] if supporting else [angle],
@@ -626,6 +643,7 @@ def numbers(text):
 
 
 _UNITS = {
+    "thousand", "million", "billion", "trillion",
     "km", "kilometre", "kilometres", "kilometer", "kilometers", "mile", "miles",
     "m", "metre", "metres", "meter", "meters", "cm", "mm", "kg", "g", "mg",
     "litre", "litres", "liter", "liters", "ml", "second", "seconds", "minute",
@@ -670,12 +688,35 @@ def normalize_citations(text: str) -> str:
     return CITATION_GROUP.sub(replace, str(text or ""))
 
 
+def quote_supports(text, quote):
+    """Necessary conditions for a verifier quote, never proof of correctness."""
+    text = CITATION.sub("", text)
+    return (not numbers(text) - numbers(quote)
+            and not set(_quantities(text)) - set(_quantities(quote))
+            and not projection_error(text, quote)
+            and not context_issue(text, [quote], numbers, content_terms)
+            and not scope_issue(text, [{"id": "quote", "passage": quote}], [])
+            and len(content_terms(quote) & content_terms(text)) >= 2)
+
+
 def unsupported_claim_ids(issues, quality):
     """Identify explicit failures. Inconclusive reviews and outages are not rejections."""
     rejected = {row["claim_id"] for row in quality.get("causal_checks", [])
                 if row["verdict"] == "unsupported"}
+    rejected.update(row["claim_id"] for row in quality.get("independent_checks", [])
+                    if row["verdict"] == "contradicted")
+    rejected.update(row["claim_id"] for row in quality.get("review_actions", [])
+                    if row.get("claim_id") and row.get("type") == "unsupported_claim")
     for issue in issues:
-        if "direct mechanism" in issue or "ranking a cause" in issue:
+        if match := re.match(r"A (?:number|unit) in claim (C\d+) ", issue):
+            rejected.add(match[1])
+        if any(marker in issue for marker in (
+            "direct mechanism", "ranking a cause", "generalizes a sample", "reports a projection",
+            "treats a proposal", "reverses a negative", "loses an upper bound", "loses a lower bound",
+            "beyond the study design", "beyond the cited population", "contrary cost evidence",
+            "full charging range",
+            "swaps counts", "extends a finding", "assigns a percentage", "needs market figures", "needs a nonempty supporting passage",
+        )):
             if match := re.match(r"Claim (C\d+) ", issue):
                 rejected.add(match[1])
     return rejected
@@ -892,6 +933,9 @@ def check_draft(draft, evidence, *, heading_only=False):
         for sid in ids:
             if registry[sid].get("link_status") == "missing":
                 problems.append(f"Claim {cid} cites a missing page [{sid}]. Replace the source or omit the claim.")
+        passages = [registry[k]["passage"] for k in ids]
+        if context := context_issue(text, passages, numbers, content_terms):
+            problems.append(f"Claim {cid} {context}")
         problem = scope_issue(text, [registry[key] for key in ids], registry.values())
         if problem:
             problems.append(f"Claim {cid} {problem}")
@@ -1005,7 +1049,10 @@ def writer_block(sources, query, angles=()):
                 chosen = set(ranked[:4])
                 best = ranked[0]
                 chosen.update({max(0, best - 1), min(len(parts) - 1, best + 1)})
-                text = " ".join(parts[index] for index in sorted(chosen))
+                # Preserve sentence order and mark gaps so separated findings
+                # cannot masquerade as a contiguous quote.
+                text = " ".join(("[...] " if index and index - 1 not in chosen else "") + parts[index]
+                                for index in sorted(chosen))
         title = (
             ""
             if str(source.get("title", "")).startswith(("http://", "https://"))

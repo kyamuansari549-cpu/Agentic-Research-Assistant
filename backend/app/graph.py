@@ -21,6 +21,9 @@ def _withhold_unverified(draft, quality, issues):
     verifier's decision to another claim when removing an earlier sentence.
     """
     rejected = unsupported_claim_ids(issues, quality)
+    for issue in issues:
+        if "past deadline as future" in issue and issue.startswith("Claim "):
+            rejected.add(issue.split()[1])
     claims = extract_claims(draft)
     removed = {
         c["claim_id"]

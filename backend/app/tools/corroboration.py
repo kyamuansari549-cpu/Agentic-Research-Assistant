@@ -2,7 +2,6 @@
 
 import json
 import re
-from urllib.parse import urlsplit
 
 from app.tools.evidence import (
     CITATION,
@@ -12,7 +11,8 @@ from app.tools.evidence import (
     eligible_for_research,
     extract_claims,
     numbers,
-    projection_error,
+    publisher_key,
+    quote_supports,
     select_evidence,
 )
 from app.tools.llm import call_llm
@@ -53,11 +53,7 @@ def domains(query):
 
 
 def publisher(source):
-    host = (urlsplit(source.get("url", "")).hostname or "").lower().rstrip(".")
-    labels = host.split(".")
-    return ".".join(
-        labels[-3:] if host.endswith((".gov.uk", ".gov.in", ".ac.uk", ".com.au")) else labels[-2:]
-    )
+    return publisher_key(source.get("url"))
 
 
 def reserve(records, query):
@@ -78,7 +74,7 @@ def recovery_queries(state, checks):
     claims = {c["claim_id"]: c for c in extract_claims(state["draft_report"])}
     queries = []
     for row in checks:
-        if row["verdict"] == "supported" or row.get("reason") in {
+        if row["verdict"] != "unclear" or row.get("reason") in {
             "Verifier unavailable.", "Invalid verifier response.", "Author provider unknown.",
             "Missing or duplicate verifier result.", "Independent check limit reached.",
         }:
@@ -91,11 +87,11 @@ def recovery_queries(state, checks):
         )
         figures = [w for w in keys if any(c.isdigit() for c in w)]
         labels = [w for w in keys if w not in figures][:7]
-        anchor = " ".join(re.findall(r"\w+", state["query"])[:6])
+        anchor = " ".join(w for w in re.findall(r"\w+", state["query"])[:8] if content_terms(w))
         query = " ".join(
             [
                 anchor,
-                *labels,
+                *(w for w in labels if w.casefold() not in anchor.casefold().split()),
                 *figures,
                 "primary study" if figures else "official evidence",
             ]
@@ -108,7 +104,7 @@ def recovery_queries(state, checks):
         if re.search(r"demand|freshwater", text, re.IGNORECASE):
             sites = ["worldbank.org", "oecd.org", "unwater.org"]
         suffix = " OR ".join("site:" + d for d in sites[:3])
-        queries.append((bool(figures), (query[:250] + " " + suffix).strip()))
+        queries.append((any(not re.fullmatch(r"(?:19|20)\d\d", f) for f in figures), (query[:250] + " " + suffix).strip()))
     return list(dict.fromkeys(q for _, q in sorted(queries, key=lambda p: -p[0])))[:4]
 
 
@@ -124,12 +120,17 @@ def outline(evidence, angles):
             ),
             reverse=True,
         )
-        rows.append(
-            {
-                "angle": angle,
-                "candidates": [s["id"] for s in ranked if terms & content_terms(s["passage"])][:3],
-            }
-        )
+        # Avoid filling one angle with several pages from a single publisher.
+        selected, seen = [], set()
+        for source in ranked:
+            host = publisher(source) or source["id"]
+            if host in seen or not terms & content_terms(source["passage"]):
+                continue
+            selected.append(source["id"])
+            seen.add(host)
+            if len(selected) == 3:
+                break
+        rows.append({"angle": angle, "candidates": selected})
     return rows
 
 
@@ -147,7 +148,12 @@ def crosscheck(state):
     if not claims:
         return []
     # Limit the model batch, not the report. Overflow remains visibly unchecked.
-    claims.sort(key=lambda c: not RISK.search(CITATION.sub("", c["text"])))
+    def priority(c):
+        text = CITATION.sub("", c["text"])
+        measured = any(not re.fullmatch(r"(?:19|20)\d\d", v) for v in numbers(text))
+        return (not measured, not RISK.search(text))
+
+    claims.sort(key=priority)
     batch = claims[:12]
     # A source cited elsewhere can independently address this claim. Reject
     # alternate URLs from the same publisher, mirrored papers and copied quotes.
@@ -271,9 +277,7 @@ def crosscheck(state):
             verdict = "contradicted"
         elif (
             entry.get("verdict") == "supported"
-            and not projection_error(claim["text"], quote)
-            and not numbers(CITATION.sub("", claim["text"])) - numbers(quote)
-            and len(content_terms(quote) & content_terms(claim["text"])) >= 2
+            and quote_supports(claim["text"], quote)
         ):
             verdict = "supported"
         else:

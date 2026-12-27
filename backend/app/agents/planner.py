@@ -24,6 +24,9 @@ Return ONLY one JSON object with this shape:
 Every search query must be independently searchable, topic-specific, and retain
 the important entities and relationships from the original question. Never return
 generic fragments such as Which, What, Research, Introduction, or Conclusion.
+Use concise reader-facing research angles, distinct from search keyword strings.
+For a broad question include contrasting evidence and a boundary on generalization.
+Identify the original study, statistical agency, archive or standards body appropriate to the question.
 Name up to three relevant public institutions or original data producers in institutions. Use names only, no URLs. For complex topics plan complementary searches for mechanisms, measured
 outcomes and uncertainties. Put a query for primary evidence or an official
 assessment first. Include an institution only if relevant to this topic.
@@ -230,7 +233,7 @@ def planner_node(state: AgentState) -> dict:
                  ("industry technology policy outlook official data", "career jobs education outlook")]
         queries = (focus + queries)[:limit]
         plan.search_queries = queries
-        plan.research_angles = focus
+        plan.research_angles = [f"{subject} industry outlook in {scope[3]}", f"{subject} careers in {scope[3]}"]
     angles = [
         angle
         for angle in plan.research_angles
