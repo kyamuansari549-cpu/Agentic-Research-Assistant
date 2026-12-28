@@ -106,6 +106,7 @@ def public_link(url: str) -> bool:
             parts.scheme not in ("http", "https")
             or not host
             or parts.path.casefold().endswith("undefined")
+            or re.search(r"/([^/]+\.(?:php|aspx?|html?|pdf))/\1/?$", parts.path, re.IGNORECASE)
             or parts.username
             or parts.password
             or re.search(r"[\s<>()\\]", str(url))
@@ -868,6 +869,34 @@ def projection_error(text, passage):
     return ""
 
 
+# Only flag a contrast when the rest of the sentence is identical.
+_CONTRASTS = (
+    {"north", "south", "east", "west"},
+    {"summer", "winter", "spring", "autumn"},
+    {"bought", "borrowed", "sold", "rented", "lent", "donated"},
+    {"before", "after"}, {"above", "below"}, {"increased", "decreased"},
+    {"approved", "rejected"}, {"imports", "exports"}, {"higher", "lower"},
+)
+
+
+def changed_detail(text, passages):
+    tokens = re.findall(r"\w+", CITATION.sub("", text).casefold())
+    if len(tokens) < 4:
+        return False
+    conflict = False
+    for passage in passages:
+        for sentence in re.split(r"(?<=[.!?])\s+", passage):
+            other = re.findall(r"\w+", sentence.casefold())
+            if tokens == other:
+                return False
+            if len(tokens) != len(other):
+                continue
+            changes = [(a, b) for a, b in zip(tokens, other, strict=True) if a != b]
+            if len(changes) == 1 and any(set(changes[0]) <= group for group in _CONTRASTS):
+                conflict = True
+    return conflict
+
+
 def check_draft(draft, evidence, *, heading_only=False):
     """Reject unregistered citations and validate claims deterministically."""
     registry = {source["id"]: source for source in evidence or []}
@@ -963,6 +992,8 @@ def check_draft(draft, evidence, *, heading_only=False):
             if registry[sid].get("link_status") == "missing":
                 problems.append(f"Claim {cid} cites a missing page [{sid}]. Replace the source or omit the claim.")
         passages = [registry[k]["passage"] for k in ids]
+        if changed_detail(text, passages):
+            problems.append(f"Claim {cid} changes a key detail of its cited sentence. Check the original wording.")
         if context := context_issue(text, passages, numbers, content_terms):
             problems.append(f"Claim {cid} {context}")
         problem = scope_issue(text, [registry[key] for key in ids], registry.values())
