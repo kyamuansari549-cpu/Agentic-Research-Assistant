@@ -10,6 +10,7 @@ from app.agents.planner import validate_query
 from app.config import settings
 from app.state import AgentState
 from app.tools.corroboration import domains, reserve
+from app.tools.document_evidence import enrich
 from app.tools.evidence import (
     assess_coverage,
     canonical_url,
@@ -289,6 +290,9 @@ def researcher_node(state: AgentState) -> dict:
 
     metrics["accepted"] = len(evidence)
     metrics["domains"] = len({s["domain"] for s in evidence if s.get("domain")})
+    if mode in {"deep", "academic"} and scope != "papers":
+        enrich([s for s in evidence if s["id"] not in (state.get("cited") or [])], query, angles)
+        coverage = assess_coverage(angles, evidence, query)
     metrics["coverage"] = coverage["overall_coverage"]
     metrics["missing_angles"] = coverage["missing_angles"]
     return {

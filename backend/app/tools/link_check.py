@@ -17,7 +17,7 @@ def probe(url):
     return _probe(url, redirects_left=2)
 
 
-def _probe(url, *, redirects_left):
+def _probe(url, *, redirects_left, document=None):
     if not public_link(url) or len(url) > 2048:
         return "unchecked"
     try:
@@ -57,6 +57,10 @@ def _probe(url, *, redirects_left):
                 with connection.getresponse() as response:
                     status = response.status
                     location = response.getheader("Location")
+                    if (document is not None and status == 200
+                            and response.headers.get_content_type() == "text/html"
+                            and response.getheader("Content-Encoding", "identity") == "identity"):
+                        document.append(response.read(750_000).decode("utf-8", errors="replace"))
         finally:
             connection.close()
     except (HTTPException, OSError, ValueError, UnicodeError):
@@ -78,7 +82,7 @@ def _probe(url, *, redirects_left):
                 return "redirect"
             if target != url:
                 # Re-enter all URL, port, DNS and public address checks.
-                result = _probe(target, redirects_left=redirects_left - 1)
+                result = _probe(target, redirects_left=redirects_left - 1, document=document)
                 return "redirect" if result == "unchecked" else result
         return "redirect"
     return "reachable" if 200 <= status < 300 else "unconfirmed"

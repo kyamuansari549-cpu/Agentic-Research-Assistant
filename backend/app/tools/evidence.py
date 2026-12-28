@@ -66,6 +66,8 @@ def _fold(text: str) -> str:
 
 
 def tokenize(text: str) -> list[str]:
+    # Expand uppercase acronyms that otherwise disappear as English stopwords.
+    text = re.sub(r"\bIT\b", "information technology", text or "")
     folded = _fold(text).replace("₃", "3").replace("₂", "2").replace("₄", "4")
     tokens = re.findall(r"[a-z0-9]+(?:[-'][a-z0-9]+)*|[\u0900-\u097f]+", folded)
     result = []
@@ -151,7 +153,8 @@ def _domain(url: str) -> str:
 def eligible_for_research(record):
     title, _, url = _record_text(record)
     host = _domain(url).rstrip(".")
-    social = ("linkedin.com", "facebook.com", "instagram.com", "tiktok.com",
+    social = ("prezi.com", "slideshare.net", "slideplayer.com",
+              "quora.com", "answers.yahoo.com", "linkedin.com", "facebook.com", "instagram.com", "tiktok.com",
               "substack.com", "twitter.com", "x.com", "reddit.com", "medium.com", "blogspot.com")
     return not (host.startswith(("blog.", "blogs.")) or any(host == s or host.endswith("." + s) for s in social)
                 or re.search(r"/(?:opinion|op-eds?|blogs?|sponsored|advertorial|press-releases-paid)(?:/|$)", urlsplit(url).path, re.IGNORECASE)
@@ -289,11 +292,19 @@ _GENERIC = content_terms(
 def topic_match(query, text):
     """Years and generic search modifiers cannot establish subject relevance."""
     anchors = {t for t in content_terms(query) - _GENERIC if not t.isdigit()}
+    # Broad subject terms matter when no more specific topic remains.
+    anchors -= {"sector", "field", "domain"}
+    if not anchors:
+        anchors = content_terms(query) & content_terms("jobs career market technology policy data")
     if not anchors:
         return True
     terms = content_terms(text)
     if anchors & {"agricultur", "agricultural"}:
         anchors.update({"agricultur", "agricultural", "farm", "crop", "agribusiness"})
+    if anchors & {"job", "career"}:
+        anchors.update(content_terms("employment occupations workforce hiring labour labor"))
+    if "technology" in anchors:
+        anchors.update(content_terms("tech software computing digital"))
     return bool(anchors & terms)
 
 

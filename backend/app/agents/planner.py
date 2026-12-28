@@ -21,7 +21,7 @@ Return ONLY one JSON object with this shape:
 "research_angles":["..."],"search_queries":["..."],
 "institutions":["..."],"required_evidence":["..."],"language":"en","risk_level":"low",
 "low_risk_definition":false}
-Every search query must be independently searchable, topic-specific, and retain
+Expand ambiguous acronyms in at least one search. Use occupational or subject terminology rather than vague wording. Every search query must be independently searchable, topic-specific, and retain
 the important entities and relationships from the original question. Never return
 generic fragments such as Which, What, Research, Introduction, or Conclusion.
 Use concise reader-facing research angles, distinct from search keyword strings.

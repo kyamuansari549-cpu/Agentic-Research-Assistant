@@ -1,7 +1,6 @@
 """Bounded web retrieval with provenance preserved for relevance ranking."""
 
 import logging
-import time
 
 import httpx
 from ddgs import DDGS
@@ -77,15 +76,12 @@ def web_search(query: str, max_results: int = 5, *, allow_fallback=True) -> list
             log.warning("Tavily search failed (%s)", type(exc).__name__)
     if not allow_fallback:
         return []
-    # DuckDuckGo only for research: Wikipedia word/entity pages caused the
-    # dictionary-source regression when a malformed query reached search.
-    for attempt in range(2):
-        if attempt:
-            time.sleep(1)
+    # Keep two attempts but use a different index after empty/error responses.
+    for backend in ("duckduckgo", "yahoo,brave"):
         try:
             with DDGS(timeout=10) as search:
-                raw = search.text(query, backend="duckduckgo", max_results=max_results)
-            results = _normalize(raw, provider="duckduckgo", query=query)
+                raw = search.text(query, backend=backend, max_results=max_results)
+            results = _normalize(raw, provider=backend, query=query)
             if results:
                 return results
         except Exception as exc:  # noqa: BLE001 -- provider failure is not evidence
