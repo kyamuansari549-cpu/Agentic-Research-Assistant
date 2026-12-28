@@ -259,19 +259,21 @@ def call_llm(
     # Helper model only for small tasks. Writer/critic/follow-up always use
     # the main Gemini model when Gemini is selected or used as fallback.
     gemini_model = (helper if task in HELPER_TASKS and helper else settings.gemini_model)
-    # Cloudflare Workers AI is primary (free daily Neurons, large context);
-    # Groq and Gemini are instant fallbacks. Helper tasks still prefer the
-    # small Gemini model first when configured.
+    # Keep Cloudflare first for all tasks. Independent review still excludes
+    # the writer. Preserve standalone installations' fallback order.
+    cloud_ready = _cloudflare_ready()
     providers = []
-    if _cloudflare_ready():
+    if cloud_ready:
         providers.append("cloudflare")
     if _groq_client is not None:
         providers.append("groq")
     if _fallback_ready():
-        providers.append("gemini")
-        if helper and task in HELPER_TASKS:
-            providers.remove("gemini")
+        if cloud_ready:
+            providers.insert(1, "gemini")
+        elif helper and task in HELPER_TASKS:
             providers.insert(0, "gemini")
+        else:
+            providers.append("gemini")
     if exclude_provider:
         providers = [p for p in providers if p != exclude_provider]
     if not providers:
@@ -303,6 +305,9 @@ def call_llm(
         wait = max(0, available.get(cooldown_key(provider), 0) - now)
         # Reviews can fail closed. Try each ready provider once without
         # blocking a completed draft on cooldowns or repeated truncation.
+        if cloud_ready and provider == "groq" and wait:
+            providers.remove(provider)
+            continue
         if task in {"verify", "critic"}:
             if wait:
                 break
@@ -341,6 +346,10 @@ def call_llm(
             if provider == "gemini" and exc.code != 429:
                 # Avoid spending another full fallback timeout in later stages.
                 delay = 120
+            if cloud_ready and provider == "groq" and exc.code == 429:
+                if provider in providers:
+                    providers.remove(provider)
+                delay = max(delay, 60)
             available[cooldown_key(provider)] = time.monotonic() + max(delay, exc.retry_after)
         finally:
             seconds = time.monotonic() - started

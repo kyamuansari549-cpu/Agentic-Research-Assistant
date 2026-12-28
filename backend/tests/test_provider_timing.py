@@ -168,3 +168,27 @@ def test_review_exhausts_ready_providers_without_sleep(monkeypatch, clock, task)
         llm.call_llm("review", "draft", task=task, exclude_provider="cloudflare")
     assert groq.call_count == gemini.call_count == 1
     assert clock[0] == [0.0]
+
+
+@pytest.mark.parametrize("task", sorted(llm.HELPER_TASKS | {"writer", "critic", "verify", "follow_up"}))
+def test_cloud_first_for_every_stage(monkeypatch, clock, task):
+    monkeypatch.setattr(llm, "_cloudflare_ready", lambda: True)
+    monkeypatch.setattr(llm, "_call_cloudflare_once", Mock(return_value="cloud"))
+    monkeypatch.setattr(llm, "_call_gemini_once", Mock(return_value="independent"))
+    groq = Mock(return_value="last")
+    monkeypatch.setattr(llm, "_call_groq_once", groq)
+    assert llm.call_llm("a", "b", task=task) == "cloud"
+    assert llm.call_llm("a", "b", task="verify", exclude_provider="cloudflare") == "independent"
+    groq.assert_not_called()
+
+
+def test_cloud_setup_skips_throttled_groq(monkeypatch, clock):
+    monkeypatch.setattr(llm, "_cloudflare_ready", lambda: True)
+    monkeypatch.setattr(llm, "_fallback_ready", lambda: False)
+    groq = Mock(side_effect=llm._TransientLLMError("groq", 429, 5))
+    monkeypatch.setattr(llm, "_call_groq_once", groq)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="retry budget"):
+            llm.call_llm("a", "b", task="verify", exclude_provider="cloudflare")
+    groq.assert_called_once()
+    assert clock[0] == [0.0]
