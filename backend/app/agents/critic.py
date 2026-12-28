@@ -15,6 +15,9 @@ from app.tools.review import direct_definition, numbered
 from app.tools.verification import check_causal_claims
 
 SYSTEM_PROMPT = """Compare every claim against the specific passages cited beside it.
+A supported specific finding belongs in an executive summary. Do not request
+edits for stylistic preferences or placement alone. When a claim is supported
+but too broad, identify the exact missing scope and quote the limiting evidence.
 Accept faithful paraphrases without verbatim quotes. Explain exactly what is
 missing when rejecting a passage. Allow brief distinctions between related concepts
 when they clarify the question. Require direct comparative evidence for relative

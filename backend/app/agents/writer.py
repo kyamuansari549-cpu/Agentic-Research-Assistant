@@ -32,7 +32,7 @@ sentence, one or two independently relevant citations. No invented URLs, tables,
 bibliography, code, planning labels or keyword headings.
 
 Preserve geography, sample size, population, period, test conditions, units and
-comparator. Keep upper/lower bounds, uncertainty and negation. Use figures only
+comparator. Keep upper/lower bounds, uncertainty and negation. Spell out both four-digit years for a date range. Keep percentages and absolute counts in separate sentences. Use figures only
 when a passage supports the exact metric and value together. For percentage changes
 include the source baseline and target years. Distinguish proposals from enacted rules,
 conditional forecasts from observations and associations from causes. Never infer a

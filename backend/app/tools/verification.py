@@ -60,7 +60,7 @@ def assess_pairs(pairs, sources, *, author="", quotes=None):
         decisions = json.loads(raw.strip().removeprefix("```json").removesuffix("```"))
     except (RuntimeError, ValueError, TypeError, AttributeError):
         return results
-    if not isinstance(decisions, dict) or decisions.keys() != pairs.keys():
+    if not isinstance(decisions, dict) or decisions.keys() - pairs.keys():
         return results
     for key, item in decisions.items():
         if not isinstance(item, dict):
@@ -69,6 +69,18 @@ def assess_pairs(pairs, sources, *, author="", quotes=None):
             results[key] = "unsupported"
             continue
         quote = item.get("quote")
+        passage = passages.get(key.split("/")[1], "")
+        if isinstance(quote, str) and quotes is not None and quote.strip() in passage:
+            quote = quote.strip()
+            # A reference like "this period" needs its immediately preceding
+            # sentence. Never cross a gap between extracted snippets.
+            if re.search(r"\b(?:this|that|the same) (?:period|decade|interval)\b", quote, re.IGNORECASE):
+                start = passage.find(quote)
+                prior = passage[:start].rsplit("[...]", 1)[-1].strip()
+                if prior.endswith(".") and passage.count(quote) == 1:
+                    previous = re.split(r"(?<=[.!?])\s+", prior)[-1]
+                    if len(previous) <= 400 and len(re.findall(r"\b(?:19|20)\d\d\b", previous)) == 2:
+                        quote = passage[passage.rfind(previous, 0, start):start + len(quote)]
         if (
             item.get("supported") is True
             and isinstance(quote, str)

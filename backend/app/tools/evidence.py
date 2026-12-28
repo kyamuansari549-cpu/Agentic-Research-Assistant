@@ -613,9 +613,26 @@ def _decimal_key(value: Decimal) -> str:
     return format(value.normalize(), "f")
 
 
+def expand_periods(text):
+    """Expand short calendar spans only in date contexts, never inside URLs or ISO dates."""
+    def expand(m):
+        start = int(m[1])
+        stop = start // 100 * 100 + int(m[2])
+        if stop < start:
+            stop += 100
+        return f"{start} to {stop}" if 0 < stop - start <= 50 else m[0]
+
+    return re.sub(
+        r"(?<![\w/.-])((?:19|20)\d{2})[-–—](\d{2})(?![\w/%-]|\.\w)"
+        r"(?=\s+(?:decade|period|projection|outlook|years?|forecast|academic|season|cycle)\b"
+        r"|(?<=\d{4}–\d{2})(?:\s|[.,;)]|$))",
+        expand, text, flags=re.IGNORECASE,
+    )
+
+
 def numbers(text):
     """Normalized quantities/dates; chemical/product identifiers excluded."""
-    text = str(text or "").replace("−", "-")
+    text = expand_periods(str(text or "")).replace("−", "-")
     found = set()
     for match in _ISO_DATE.finditer(text):
         try:
@@ -825,6 +842,7 @@ def extract_claims(draft: str):
 
 def projection_error(text, passage):
     """Check the comparison period and scenario separately from numeric overlap."""
+    text = expand_periods(text)
     years = set(re.findall(r"\b(?:19|20)\d{2}\b", text))
     if not years or not re.search(r"\d\s*(?:%|percent\b)", text, re.IGNORECASE):
         return ""
