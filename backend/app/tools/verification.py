@@ -6,6 +6,7 @@ import re
 from app.tools.corroboration import publisher
 from app.tools.evidence import CITATION, extract_claims, numbers, quote_supports
 from app.tools.llm import call_llm
+from app.usage import current
 
 
 def evidence_summary(quality, evidence):
@@ -55,7 +56,9 @@ def assess_pairs(pairs, sources, *, author="", quotes=None):
             "Related topics are not evidence of a causal link. Check the entire claim. "
             "Return a JSON object keyed by each claim/source pair, e.g. "
             '{"C1/S1":{"supported":true,"sentence":2}}. '
-            "Select a numbered sentence supporting the entire claim. If two adjacent sentences are required, include both sentence and end as consecutive integer indices. Never bridge a snippet gap. "
+            "Include every figure and condition. If the first sentence omits any figure, select both "
+            'adjacent sentences like {"supported":true,"sentence":[3,4]}. '
+            "Use one index if it covers the full claim. Never bridge a snippet gap. "
             "Use false for unsupported claims. Use null for uncertain ones.",
             json.dumps({"pairs": pairs, "passages": spans}, ensure_ascii=False),
             temperature=0,
@@ -77,6 +80,12 @@ def assess_pairs(pairs, sources, *, author="", quotes=None):
         passage = passages.get(key.split("/")[1], "")
         if "sentence" in item:
             index = item["sentence"]
+            if isinstance(index, list):
+                if len(index) not in (1, 2) or "end" in item:
+                    continue
+                if len(index) == 2:
+                    item["end"] = index[1]
+                index = index[0]
             if type(index) is not int or "quote" in item:
                 continue
             quote = spans.get(key.split("/")[1], {}).get(str(index))
@@ -157,7 +166,27 @@ def check_causal_claims(claims, sources, author=""):
             key = f"{c['claim_id']}/{sid}"
             pairs[key], kinds[key] = text, kind
     ordered = sorted(pairs, key=lambda k: (kinds[k] != "causal", not numbers(pairs[k])))
-    verdicts = assess_pairs({k: pairs[k] for k in ordered[:12]}, sources, author=author, quotes=quotes)
+    # A revision may renumber claims. Reuse only a verified, unchanged pair
+    # in this job, including source identity, complete passage and writer.
+    cache = getattr(current.get(), "verified_quotes", {})
+    urls = {s["id"]: s.get("url", "") for s in sources}
+    keys = {}
+    verdicts = {}
+    pending = {}
+    for key in ordered:
+        sid = key.split("/")[1]
+        keys[key] = (author, pairs[key], sid, urls.get(sid), registry.get(sid))
+        if keys[key] in cache:
+            verdicts[key] = "supported"
+            quotes[key] = cache[keys[key]]
+        elif len(pending) < 12:
+            pending[key] = pairs[key]
+    if pending:
+        fresh = assess_pairs(pending, sources, author=author, quotes=quotes)
+        verdicts.update(fresh)
+        for key, verdict in fresh.items():
+            if verdict == "supported" and quotes.get(key):
+                cache[keys[key]] = quotes[key]
     return [
         {
             "claim_id": key.split("/")[0],

@@ -11,10 +11,14 @@ from app.tools.corroboration import crosscheck, recovery_queries
 from app.tools.evidence import extract_claims, source_block, unsupported_claim_ids
 from app.tools.grounding import LAYER
 from app.tools.llm import call_llm
-from app.tools.review import direct_definition, numbered
+from app.tools.review import direct_definition
 from app.tools.verification import check_causal_claims
 
 SYSTEM_PROMPT = """Compare every claim against the specific passages cited beside it.
+Use claim_id and line from the same supplied row. Neutral headings such as
+Executive summary and Conclusion are labels. Report problems on the exact body
+claim, never its section heading. A citation in the citations array is inline.
+For a scope objection name the specific missing condition from that source.
 A supported specific finding belongs in an executive summary. Do not request
 edits for stylistic preferences or placement alone. When a claim is supported
 but too broad, identify the exact missing scope and quote the limiting evidence.
@@ -50,6 +54,23 @@ Return ONLY JSON:
 APPROVE requires an empty issues list. REVISE requires issue line numbers.
 SEARCH requires missing_research_angles. Use SEARCH only if essential evidence
 is missing; use REVISE for writing/citation corrections."""
+
+
+def review_rows(claims):
+    """Keep source IDs and editable positions alongside the actual claim."""
+    return [{"claim_id": c["claim_id"], "line": c["line"],
+             "kind": "heading" if c.get("is_heading") else "claim",
+             "text": c["text"], "citations": c["source_ids"]} for c in claims]
+
+
+def review_line(issue, locations):
+    cid = str(issue.get("claim_id") or "")
+    line = issue.get("line")
+    if cid in locations:
+        return locations[cid]
+    if str(line).isascii() and str(line).isdigit() and len(str(line)) <= 6:
+        return int(line)
+    return None
 
 
 def _parse_critic(raw: str):
@@ -203,8 +224,7 @@ def critic_node(state):
             f"Question\n{state['query']}\nResearch angles\n"
             f"{json.dumps(state.get('research_angles') or [])}\n"
             f"Coverage\n{json.dumps(coverage)[:3000]}\n"
-            f"Claim IDs to draft lines\n{json.dumps(locations)}\n"
-            f"Draft\n{numbered(state['draft_report'])}\n"
+            f"Draft\n{json.dumps(review_rows(claims), ensure_ascii=False)}\n"
             f"Passages\n{source_block(passages)}"
         )
         # Only reuse a clean review of the identical draft and cited passages.
@@ -260,7 +280,7 @@ def critic_node(state):
                 missing.extend(parsed["missing"])
                 for issue in parsed["issues"]:
                     cid = str(issue.get("claim_id") or "")
-                    line = locations.get(cid, issue.get("line"))
+                    line = review_line(issue, locations)
                     if issue.get("suggested_action") == "retrieve" and issue.get("suggested_query"):
                         search = True
                     refs = issue.get("supporting_sources")

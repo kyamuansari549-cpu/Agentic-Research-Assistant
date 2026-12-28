@@ -631,9 +631,14 @@ def expand_periods(text):
     )
 
 
+def _space_power_units(text):
+    # Avoid treating the fractional or thousands component as a model ID.
+    return re.sub(r"(?<![\w.])(\d+(?:,\d{3})*(?:\.\d+)?)(?=[kMGT]?Wh?\b)", r"\1 ", text)
+
+
 def numbers(text):
     """Normalized quantities/dates; chemical/product identifiers excluded."""
-    text = expand_periods(str(text or "")).replace("−", "-")
+    text = _space_power_units(expand_periods(str(text or ""))).replace("−", "-")
     found = set()
     for match in _ISO_DATE.finditer(text):
         try:
@@ -677,6 +682,7 @@ _UNITS = {
     "m", "metre", "metres", "meter", "meters", "cm", "mm", "kg", "g", "mg",
     "litre", "litres", "liter", "liters", "ml", "second", "seconds", "minute",
     "minutes", "hour", "hours", "day", "days", "year", "years", "degree",
+    "w", "kw", "mw", "gw", "tw", "wh", "kwh", "mwh", "gwh", "twh",
     "degrees", "celsius", "fahrenheit", "ppm", "ppb",
 }
 _UNIT_ALIASES = {
@@ -694,7 +700,7 @@ def _quantities(text):
         r"(?<![\w.])([-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?)"
         r"\s*([a-zA-Z°]+)?"
     )
-    cleaned = _FORMULA.sub(" ", _IDENTIFIER.sub(" ", str(text or "")))
+    cleaned = _FORMULA.sub(" ", _IDENTIFIER.sub(" ", _space_power_units(str(text or ""))))
     for match in pattern.finditer(cleaned):
         unit = (match[2] or "").casefold()
         if unit not in _UNITS:
