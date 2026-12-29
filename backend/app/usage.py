@@ -23,6 +23,7 @@ class Usage:
     lock: Lock = field(default_factory=Lock)
     incomplete: bool = False
     available_at: dict[str, float] = field(default_factory=dict)
+    page_fetches: dict = field(default_factory=dict, repr=False)
     verified_quotes: dict[tuple, str] = field(default_factory=dict, repr=False)
     attempts: list[dict] = field(default_factory=list)
 

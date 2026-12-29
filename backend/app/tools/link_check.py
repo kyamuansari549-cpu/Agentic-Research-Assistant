@@ -1,4 +1,4 @@
-"""Bounded HTTPS citation checks. Validate each hop and never consume page bodies."""
+"""Bounded HTTPS citation checks. Validate every hop. Only explicit document requests read bounded HTML."""
 
 import ipaddress
 import socket

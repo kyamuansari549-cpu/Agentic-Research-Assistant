@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 
 from app.tools.evidence import content_terms, numbers
 from app.tools.link_check import _probe
+from app.usage import current
 
 _pool = ThreadPoolExecutor(max_workers=4)
 
@@ -59,23 +60,36 @@ def passages(html, query, angles):
     return " [...] ".join(chosen[i] for i in sorted(chosen))
 
 
-def _read(url, query, angles):
+def _read(url):
     document = []
     _probe(url, redirects_left=1, document=document)
-    return passages(document[0], query, angles) if document else ""
+    return document[0] if document else ""
 
 
 def enrich(evidence, query, angles):
     candidates = [s for s in evidence if s.get("source_type") == "web"
                   and s.get("provider") in {"duckduckgo", "brave", "yahoo,brave", "tavily"}
                   and s.get("authority_score", 0) >= 0.75 and not s["url"].lower().endswith(".pdf")]
-    tasks = {_pool.submit(_read, s["url"], query, angles): s for s in candidates[:4]}
+    job = current.get()
+    cache = job.page_fetches if job else {}
+    tasks = {}
+    for row in candidates[:4]:
+        url = row["url"]
+        # Keep in-flight and failed attempts too. A later round may have
+        # different research angles, so cache the page, not the extraction.
+        if url not in cache:
+            cache[url] = _pool.submit(_read, url)
+        tasks.setdefault(cache[url], []).append(row)
     done, pending = wait(tasks, timeout=4)
     for task in pending:
         task.cancel()
     for task in done:
-        if task.exception():
+        if task.cancelled() or task.exception() or not task.result():
             continue
-        row, text = tasks[task], task.result()
-        if text and len(text) > len(row["passage"]):
-            row.update(passage=text, passage_origin="html")
+        try:
+            text = passages(task.result(), query, angles)
+        except (ValueError, AssertionError):
+            continue
+        for row in tasks[task]:
+            if text and len(text) > len(row["passage"]):
+                row.update(passage=text, passage_origin="html")
