@@ -10,6 +10,8 @@ def test_short_calendar_span_is_not_a_missing_baseline():
         assert not check_draft(f"Demand is projected to grow by 15.8 percent over the {period} [S1].", evidence)[1]
     assert check_draft("Demand is projected to grow by 15.8 percent over the 2024-35 decade [S1].", evidence)[1]
     assert numbers("2024-03-12") == {"date:2024-03-12"}
+    assert numbers("2024-34") == numbers("2024–34") == {"2024", "2034"}
+    assert "2103" not in numbers("2099-03")
     assert numbers("1998–02") == {"1998", "2002"}
 
 
@@ -68,3 +70,11 @@ def test_adjacent_support_cannot_cross_missing_text(monkeypatch):
         quotes = {}
         result = verification.assess_pairs(pair, [dict(id="S1", passage=passage)], quotes=quotes)
         assert result["C1/S1"] == ("supported" if gap == " " else "unclear")
+
+
+def test_direction_contrast_requires_matching_subject():
+    from app.tools.evidence import changed_detail
+
+    claim = "The coastal river runs north [S1]."
+    assert not changed_detail(claim, ["The inland river runs south."])
+    assert changed_detail(claim, ["The coastal river runs south."])
