@@ -59,3 +59,13 @@ def test_verifier_array_indices_still_require_contiguous_evidence(monkeypatch):
             passage = "Solar output was 12 kWh." + gap + "It rose to 18 kWh."
             result = verification.assess_pairs(pair, [dict(id="S1", passage=passage)], quotes={})
             assert (result["C1/S1"] == "supported") == (str(index) == "[1, 2]" and gap == " ")
+
+
+def test_legacy_review_requires_a_structured_line_list():
+    from app.agents.critic import _parse_critic
+
+    assert _parse_critic("A note\n2\nReview later") is None
+    assert _parse_critic("VERDICT: REVISE\nLINES: see 2 above\nFEEDBACK: clarify") is None
+    assert _parse_critic("VERDICT: REVISE\nLINES: 1-99999\nFEEDBACK: clarify") is None
+    result = _parse_critic("VERDICT: REVISE\nLINES: 2, 4-5\nFEEDBACK: clarify")
+    assert [i["line"] for i in result["issues"]] == [2, 4, 5]

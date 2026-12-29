@@ -108,10 +108,18 @@ def _parse_critic(raw: str):
     if not match:
         return None
     lines = []
-    for part in re.split(r"[\s,]+", match[2] or ""):
+    field = (match[2] or "").strip()
+    if field.casefold() == "none":
+        field = ""
+    if field and not re.fullmatch(r"[0-9]{1,5}(?:-[0-9]{1,5})?(?:(?:\s*,\s*|\s+)[0-9]{1,5}(?:-[0-9]{1,5})?)*", field):
+        return None
+    for part in re.split(r"[\s,]+", field):
         range_match = re.fullmatch(r"(\d+)-(\d+)", part)
         if range_match:
-            lines.extend(range(int(range_match[1]), int(range_match[2]) + 1))
+            start, end = map(int, range_match.groups())
+            if end < start or end - start > 500 or len(lines) > 500:
+                return None
+            lines.extend(range(start, end + 1))
         elif part.isdigit():
             lines.append(int(part))
     verdict = match[1].upper()
