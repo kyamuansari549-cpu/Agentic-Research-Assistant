@@ -11,7 +11,7 @@ def test_second_index(monkeypatch):
     monkeypatch.setattr(settings, "tavily_api_key", "")
     search = Mock(side_effect=[[], [dict(title="Library", href="https://example.org", body="Public records")]])
     monkeypatch.setattr(DDGS, "text", search)
-    assert web_search("library records")[0]["provider"] == "yahoo,brave"
+    assert web_search("library records")[0]["provider"] == "Yahoo / Brave"
     assert not eligible_for_research(dict(url="https://prezi.com/p/demo"))
     assert not eligible_for_research(dict(url="https://www.quora.com/example"))
 

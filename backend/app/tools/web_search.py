@@ -81,7 +81,7 @@ def web_search(query: str, max_results: int = 5, *, allow_fallback=True) -> list
         try:
             with DDGS(timeout=10) as search:
                 raw = search.text(query, backend=backend, max_results=max_results)
-            results = _normalize(raw, provider=backend, query=query)
+            results = _normalize(raw, provider="Yahoo / Brave" if backend == "yahoo,brave" else backend, query=query)
             if results:
                 return results
         except Exception as exc:  # noqa: BLE001 -- provider failure is not evidence

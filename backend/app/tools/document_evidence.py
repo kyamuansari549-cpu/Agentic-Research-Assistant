@@ -68,7 +68,7 @@ def _read(url):
 
 def enrich(evidence, query, angles):
     candidates = [s for s in evidence if s.get("source_type") == "web"
-                  and s.get("provider") in {"duckduckgo", "brave", "yahoo,brave", "tavily"}
+                  and s.get("provider") in {"duckduckgo", "brave", "yahoo,brave", "Yahoo / Brave", "tavily"}
                   and s.get("authority_score", 0) >= 0.75 and not s["url"].lower().endswith(".pdf")]
     job = current.get()
     cache = job.page_fetches if job else {}
