@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     report_cache_semantic_shadow: bool = True
     report_cache_semantic_threshold: float = Field(0.92, ge=0.0, le=1.0)
     report_cache_embedding_model: str = "@cf/baai/bge-small-en-v1.5"
+    # Bump for incompatible report or evidence changes. Previous exact entries
+    # and semantic shadow data become ineligible without deleting their rows.
     report_cache_version: str = Field("v5", min_length=1)
     report_cache_max_entries: int = Field(5000, ge=1)
     report_cache_public_questions: dict[str, int] = Field(default_factory=lambda: {
