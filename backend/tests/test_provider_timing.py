@@ -182,13 +182,26 @@ def test_cloud_first_for_every_stage(monkeypatch, clock, task):
     groq.assert_not_called()
 
 
-def test_cloud_setup_skips_throttled_groq(monkeypatch, clock):
+def test_cloud_setup_skips_long_groq_cooldown(monkeypatch, clock):
     monkeypatch.setattr(llm, "_cloudflare_ready", lambda: True)
     monkeypatch.setattr(llm, "_fallback_ready", lambda: False)
-    groq = Mock(side_effect=llm._TransientLLMError("groq", 429, 5))
+    groq = Mock(side_effect=llm._TransientLLMError("groq", 429, 60))
     monkeypatch.setattr(llm, "_call_groq_once", groq)
     for _ in range(2):
         with pytest.raises(RuntimeError, match="retry budget"):
             llm.call_llm("a", "b", task="verify", exclude_provider="cloudflare")
     groq.assert_called_once()
     assert clock[0] == [0.0]
+
+
+@pytest.mark.parametrize("gemini", [True, False])
+def test_short_groq_cooldown_after_alternatives_exhausted(monkeypatch, clock, gemini):
+    monkeypatch.setattr(llm, "_cloudflare_ready", lambda: True)
+    monkeypatch.setattr(llm, "_fallback_ready", lambda: gemini)
+    usage.current.get().available_at[f"groq:{llm.settings.groq_model}"] = 5
+    fallback = Mock(side_effect=llm._TransientLLMError("gemini", 503))
+    monkeypatch.setattr(llm, "_call_gemini_once", fallback)
+    monkeypatch.setattr(llm, "_call_groq_once", Mock(return_value="ok"))
+    assert llm.call_llm("a", "b", task="verify", exclude_provider="cloudflare") == "ok"
+    assert fallback.call_count == int(gemini)
+    assert clock[0] == [5.0]

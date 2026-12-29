@@ -303,13 +303,13 @@ def call_llm(
             providers, key=lambda name: max(now, available.get(cooldown_key(name), 0))
         )
         wait = max(0, available.get(cooldown_key(provider), 0) - now)
-        # Reviews can fail closed. Try each ready provider once without
-        # blocking a completed draft on cooldowns or repeated truncation.
-        if cloud_ready and provider == "groq" and wait:
-            providers.remove(provider)
-            continue
+        # min() picks a ready provider first. Only wait for a short remaining
+        # Groq cooldown when no alternative is ready. Never bypass Retry-After.
+        last_resort = cloud_ready and provider == "groq" and 0 < wait <= 10
+        if cloud_ready and provider == "groq" and wait and not last_resort:
+            break
         if task in {"verify", "critic"}:
-            if wait:
+            if wait and not last_resort:
                 break
             providers.remove(provider)
         if now + wait >= deadline:
@@ -349,7 +349,7 @@ def call_llm(
             if cloud_ready and provider == "groq" and exc.code == 429:
                 if provider in providers:
                     providers.remove(provider)
-                delay = max(delay, 60)
+                delay = max(delay, 0 if exc.retry_after else 60)
             available[cooldown_key(provider)] = time.monotonic() + max(delay, exc.retry_after)
         finally:
             seconds = time.monotonic() - started
