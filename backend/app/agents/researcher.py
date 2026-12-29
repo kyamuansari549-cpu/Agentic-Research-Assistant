@@ -245,11 +245,17 @@ def researcher_node(state: AgentState) -> dict:
                 if url not in urls:
                     urls.add(url)
                     held.append({**source, "id": f"V{len(held)+1}"})
-    evidence, metrics = select_evidence(candidates, query, angles, entities, limit)
+    pinned = set(state.get("cited") or ())
+    if state.get("chart_path"):
+        pinned.update(re.findall(r"\[(S\d+)\]", state.get("code_output") or ""))
+    protected = {canonical_url(row["url"]) for row in previous if row["id"] in pinned}
+
+    def enrich_new(rows, question, topics):
+        enrich([row for row in rows if row["canonical_url"] not in protected], question, topics)
+
+    enrichment = enrich_new if mode in {"deep", "academic"} and scope != "papers" else None
+    evidence, metrics = select_evidence(candidates, query, angles, entities, limit, enrich_pages=enrichment)
     if previous:
-        pinned = set(state.get("cited") or ())
-        if state.get("chart_path"):
-            pinned.update(re.findall(r"\[(S\d+)\]", state.get("code_output") or ""))
         evidence = _merge_previous(previous, evidence, query, angles, entities, limit, pinned)
     coverage = assess_coverage(angles, evidence, query)
 
@@ -276,7 +282,7 @@ def researcher_node(state: AgentState) -> dict:
             recovery_records = [r for r in recovery_records if eligible_for_research(r)]
         if recovery_records:
             recovered, recovery_metrics = select_evidence(
-                recovery_records, query, angles, entities, limit
+                recovery_records, query, angles, entities, limit, enrich_pages=enrichment
             )
             evidence = _merge_previous(evidence, recovered, query, angles, entities, limit)
             for key in ("retrieved", "rejected", "duplicates_removed", "rejected_irrelevant"):
@@ -290,9 +296,6 @@ def researcher_node(state: AgentState) -> dict:
 
     metrics["accepted"] = len(evidence)
     metrics["domains"] = len({s["domain"] for s in evidence if s.get("domain")})
-    if mode in {"deep", "academic"} and scope != "papers":
-        enrich([s for s in evidence if s["id"] not in (state.get("cited") or [])], query, angles)
-        coverage = assess_coverage(angles, evidence, query)
     metrics["coverage"] = coverage["overall_coverage"]
     metrics["missing_angles"] = coverage["missing_angles"]
     return {

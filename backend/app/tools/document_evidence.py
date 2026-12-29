@@ -3,7 +3,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor, wait
 from html.parser import HTMLParser
 
-from app.tools.evidence import content_terms, numbers
+from app.tools.evidence import content_terms, evidence_priority, numbers
 from app.tools.link_check import _probe
 from app.usage import current
 
@@ -73,7 +73,7 @@ def enrich(evidence, query, angles):
     job = current.get()
     cache = job.page_fetches if job else {}
     tasks = {}
-    for row in candidates[:4]:
+    for row in sorted(candidates, key=evidence_priority, reverse=True)[:4]:
         url = row["url"]
         # Keep in-flight and failed attempts too. A later round may have
         # different research angles, so cache the page, not the extraction.

@@ -363,8 +363,9 @@ def evidence_priority(source):
     return score + 0.18 * authority + 0.06 * bool(source.get("doi") and source.get("source_type") == "paper")
 
 
-def select_evidence(records, query=None, angles=(), entities=(), limit=24):
+def select_evidence(records, query=None, angles=(), entities=(), limit=24, *, enrich_pages=None):
     """Deduplicate, relevance-filter, rank, and assign stable source IDs."""
+    originals = {}
     candidates = []
     metrics = {
         "retrieved": 0,
@@ -434,6 +435,7 @@ def select_evidence(records, query=None, angles=(), entities=(), limit=24):
             metrics["rejected"] += 1
             metrics["rejected_irrelevant"] += 1
             continue
+        originals[canon] = record
         seen_urls.add(canon)
         if title_key:
             seen_titles.add(title_key)
@@ -464,6 +466,20 @@ def select_evidence(records, query=None, angles=(), entities=(), limit=24):
             }
         )
 
+    if query and enrich_pages:
+        copies = [dict(row) for row in candidates]
+        enrich_pages(copies, query, angles)
+        for row, updated in zip(candidates, copies, strict=True):
+            if updated["passage"] == row["passage"]:
+                continue
+            enriched = {**originals[row["canonical_url"]], "abstract": updated["passage"]}
+            score = score_record(enriched, query, angles, entities)
+            if (_is_relevant(score, query, entities)
+                    and _matches_focus(query, updated["title"] + " " + updated["passage"])
+                    and not any(_near_duplicate(updated["passage"], other["passage"])
+                                for other in candidates if other is not row)):
+                row.update(passage=updated["passage"], passage_origin="html",
+                           relevance_score=score["score"], authority_score=score["authority"])
     if query:
         candidates.sort(key=evidence_priority, reverse=True)
         selected, domain_counts = [], {}
